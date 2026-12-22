@@ -21,6 +21,74 @@ function formatSafeFileName(cityName) {
 }
 
 function buildBriefSectionHtml(cityData, activeBrief) {
+  if (activeBrief?.executive_verdict) {
+    const modeLabel =
+      activeBrief.source === 'live-gemini'
+        ? `Live Gemini AI (${activeBrief.model})`
+        : 'Deterministic Spatial Analyst'
+
+    const strengthsHtml = (activeBrief.strengths || [])
+      .map((item) => `<li>${escapeHtml(item)}</li>`)
+      .join('')
+    const risksHtml = (activeBrief.risks || [])
+      .map((item) => `<li>${escapeHtml(item)}</li>`)
+      .join('')
+    const mitigationsHtml = (activeBrief.mitigation_strategies || [])
+      .map((item) => `<li>${escapeHtml(item)}</li>`)
+      .join('')
+    const conceptsHtml = (activeBrief.recommended_concepts || [])
+      .map(
+        (concept) => `
+          <div class="venture-card">
+            <strong>${escapeHtml(concept.title)}</strong>
+            <p><em>${escapeHtml(concept.target_audience)}</em> — ${escapeHtml(concept.positioning_why)}</p>
+          </div>
+        `,
+      )
+      .join('')
+    const roadmapHtml = (activeBrief.launch_roadmap_90d || [])
+      .map(
+        (block) => `
+          <li>
+            <strong>${escapeHtml(block.phase)}</strong> (${escapeHtml(block.focus)}):
+            ${escapeHtml((block.actions || []).join(' • '))}
+          </li>
+        `,
+      )
+      .join('')
+
+    return `
+      <div class="section">
+        <div class="section-head">
+          <h2>AI Investment-Grade Site Memo</h2>
+          <span class="pill">${escapeHtml(modeLabel)}</span>
+        </div>
+        <div class="verdict-box">${escapeHtml(activeBrief.executive_verdict)}</div>
+        ${
+          activeBrief.micro_location_thesis
+            ? `<p class="summary">${escapeHtml(activeBrief.micro_location_thesis)}</p>`
+            : ''
+        }
+        <div class="two-col">
+          <div class="panel">
+            <h3>Key Strengths</h3>
+            <ul>${strengthsHtml}</ul>
+          </div>
+          <div class="panel">
+            <h3>Key Risks</h3>
+            <ul>${risksHtml}</ul>
+          </div>
+        </div>
+        <h3>Mitigation Strategies</h3>
+        <ul>${mitigationsHtml}</ul>
+        <h3>Recommended Concepts</h3>
+        <div class="ventures-grid">${conceptsHtml}</div>
+        <h3>90-Day Launch Roadmap</h3>
+        <ol class="action-list">${roadmapHtml}</ol>
+      </div>
+    `
+  }
+
   if (activeBrief) {
     const modeLabel =
       activeBrief.source === 'live-ai'

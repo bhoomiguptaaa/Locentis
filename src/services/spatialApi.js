@@ -1,0 +1,263 @@
+/**
+ * Locentis Frontend Spatial API Client
+ *
+ * Connects the React UI to the FastAPI geospatial backend via Vite's dev
+ * proxy (/api -> http://127.0.0.1:8000) or VITE_API_BASE_URL in production.
+ */
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') || ''
+
+export class SpatialApiError extends Error {
+  /**
+   * @param {string} message
+   * @param {{ code?: string, status?: number }} [meta]
+   */
+  constructor(message, { code = 'API_ERROR', status = 0 } = {}) {
+    super(message)
+    this.name = 'SpatialApiError'
+    this.code = code
+    this.status = status
+  }
+}
+
+function extractFastApiErrorMessage(detail, fallbackMessage) {
+  if (typeof detail === 'string' && detail.trim()) {
+    return detail.trim()
+  }
+
+  if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
+    if (typeof detail.message === 'string' && detail.message.trim()) {
+      return detail.message.trim()
+    }
+  }
+
+  if (Array.isArray(detail) && detail.length > 0) {
+    const first = detail[0]
+    if (typeof first?.msg === 'string' && first.msg.trim()) {
+      return first.msg.replace(/^Value error,\s*/i, '').trim()
+    }
+  }
+
+  return fallbackMessage
+}
+
+function classifyErrorCode(status, message, detail) {
+  if (status === 422) {
+    return /india|geofence/i.test(message) ? 'GEOFENCE_ERROR' : 'VALIDATION_ERROR'
+  }
+  if (status === 503 || detail?.error === 'overpass_unavailable') {
+    return 'OVERPASS_TIMEOUT'
+  }
+  if (status === 404 || detail?.error === 'scan_not_cached') {
+    return 'NOT_CACHED'
+  }
+  return 'API_ERROR'
+}
+
+async function requestJson(path, { method = 'GET', body, signal } = {}) {
+  const url = `${API_BASE}${path}`
+  const headers = body !== undefined ? { 'Content-Type': 'application/json' } : {}
+
+  let response
+  try {
+    response = await fetch(url, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal,
+    })
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      throw error
+    }
+    throw new SpatialApiError(
+      'FastAPI spatial backend is offline or unreachable on :8000.',
+      { code: 'BACKEND_OFFLINE', status: 0 },
+    )
+  }
+
+  let data = null
+  try {
+    data = await response.json()
+  } catch {
+    data = null
+  }
+
+  if (!response.ok) {
+    // Vite's HTTP proxy returns 502/504 with empty/non-JSON body when :8000 is down.
+    if (response.status >= 502 && data === null) {
+      throw new SpatialApiError(
+        'FastAPI spatial backend is offline or unreachable on :8000.',
+        { code: 'BACKEND_OFFLINE', status: response.status },
+      )
+    }
+
+    const fallback =
+      response.status === 503
+        ? 'OpenStreetMap Overpass mirrors timed out. Please retry shortly.'
+        : `Spatial API request failed (${response.status}).`
+
+    const message = extractFastApiErrorMessage(data?.detail, fallback)
+    const code = classifyErrorCode(response.status, message, data?.detail)
+    throw new SpatialApiError(message, { code, status: response.status })
+  }
+
+  return data
+}
+
+/**
+ * Checks whether the FastAPI backend is reachable and healthy.
+ *
+ * @param {object} [options]
+ * @param {AbortSignal} [options.signal]
+ * @returns {Promise<{ status: string, service: string, region: string, version: string }>}
+ */
+export function checkBackendHealth({ signal } = {}) {
+  return requestJson('/api/health', { signal })
+}
+
+/**
+ * Scans live OpenStreetMap POIs and computes the Locentis Viability Index.
+ *
+ * @param {object} payload
+ * @param {number} payload.lat
+ * @param {number} payload.lng
+ * @param {number} payload.radius_m
+ * @param {string} payload.business_category
+ * @param {string | null} [payload.city_name]
+ * @param {object | null} [payload.weights]
+ * @param {object} [options]
+ * @param {AbortSignal} [options.signal]
+ * @returns {Promise<object>}
+ */
+export function analyzeSite(
+  { lat, lng, radius_m, business_category, city_name = null, weights = null },
+  { signal } = {},
+) {
+  const body = {
+    lat,
+    lng,
+    radius_m,
+    business_category,
+    city_name: city_name || null,
+  }
+  if (weights) {
+    body.weights = weights
+  }
+
+  return requestJson('/api/v1/spatial/analyze', {
+    method: 'POST',
+    body,
+    signal,
+  })
+}
+
+/**
+ * Recomputes Locentis Viability Index instantaneously using client-supplied POIs
+ * or cached spatial data without re-querying Overpass.
+ *
+ * @param {object} payload
+ * @param {number} payload.lat
+ * @param {number} payload.lng
+ * @param {number} payload.radius_m
+ * @param {string} payload.business_category
+ * @param {string | null} [payload.city_name]
+ * @param {object} payload.weights
+ * @param {object | null} [payload.pois]
+ * @param {object} [options]
+ * @param {AbortSignal} [options.signal]
+ * @returns {Promise<object>}
+ */
+export function rescoreSite(
+  {
+    lat,
+    lng,
+    radius_m,
+    business_category,
+    city_name = null,
+    weights,
+    pois = null,
+  },
+  { signal } = {},
+) {
+  const body = {
+    lat,
+    lng,
+    radius_m,
+    business_category,
+    city_name: city_name || null,
+    weights,
+  }
+  if (pois) {
+    body.pois = pois
+  }
+
+  return requestJson('/api/v1/spatial/rescore', {
+    method: 'POST',
+    body,
+    signal,
+  })
+}
+
+/**
+ * Simulates INR store unit economics, break-even daily orders, 3-scenario stress tests,
+ * and a 12-month Base cumulative cash-flow curve grounded in site LVI metrics.
+ *
+ * @param {object} payload
+ * @param {object} [options]
+ * @param {AbortSignal} [options.signal]
+ * @returns {Promise<object>}
+ */
+export function simulateUnitEconomics(payload, { signal } = {}) {
+  return requestJson('/api/v1/economics/simulate', {
+    method: 'POST',
+    body: payload,
+    signal,
+  })
+}
+
+/**
+ * Fetches all saved candidate sites ordered newest-first.
+ */
+export function fetchShortlist({ signal } = {}) {
+  return requestJson('/api/v1/shortlist', { signal })
+}
+
+/**
+ * Saves a scanned Indian site (and optional unit economics) to SQLite shortlist.
+ */
+export function saveSiteToShortlist(
+  { label, notes = '', site_analysis, unit_economics = null },
+  { signal } = {},
+) {
+  const body = { label, notes, site_analysis }
+  if (unit_economics) {
+    body.unit_economics = unit_economics
+  }
+  return requestJson('/api/v1/shortlist', {
+    method: 'POST',
+    body,
+    signal,
+  })
+}
+
+/**
+ * Deletes a saved shortlisted site by UUID.
+ */
+export function deleteShortlistSite(siteId, { signal } = {}) {
+  return requestJson(`/api/v1/shortlist/${encodeURIComponent(siteId)}`, {
+    method: 'DELETE',
+    signal,
+  })
+}
+
+/**
+ * Compares 2 to 3 shortlisted sites with deterministic winners and AI verdict.
+ */
+export function compareShortlistedSites(siteIds, { signal } = {}) {
+  return requestJson('/api/v1/shortlist/compare', {
+    method: 'POST',
+    body: { site_ids: siteIds },
+    signal,
+  })
+}

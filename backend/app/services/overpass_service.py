@@ -4,10 +4,15 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 import httpx
 
 OVERPASS_ENDPOINTS = (
+    "https://z.overpass-api.de/api/interpreter",
     "https://overpass-api.de/api/interpreter",
-    "https://overpass.kumi.systems/api/interpreter",
+    "https://lz4.overpass-api.de/api/interpreter",
 )
 OVERPASS_TIMEOUT_SECONDS = 12.0
+OVERPASS_HEADERS = {
+    "User-Agent": "Locentis/1.0 (business-location-intelligence)",
+    "Accept": "application/json",
+}
 EARTH_RADIUS_M = 6371000.0
 
 TagRule = Tuple[str, Set[str]]
@@ -297,5 +302,8 @@ async def fetch_spatial_pois(
     if client is not None:
         return await _query_mirrors(client)
 
-    async with httpx.AsyncClient(timeout=OVERPASS_TIMEOUT_SECONDS) as managed_client:
+    async with httpx.AsyncClient(
+        timeout=OVERPASS_TIMEOUT_SECONDS,
+        headers=OVERPASS_HEADERS,
+    ) as managed_client:
         return await _query_mirrors(managed_client)

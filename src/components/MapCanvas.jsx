@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
 import {
+  Crosshair,
   Globe2,
   KeyRound,
   Layers,
@@ -19,11 +20,120 @@ const INDIA_MAX_BOUNDS = [
   [99.0, 38.5],
 ]
 
+const SCAN_CATEGORIES = [
+  { id: 'cafe_fnb', label: 'Cafes & F&B' },
+  { id: 'retail', label: 'Retail' },
+  { id: 'tech_coworking', label: 'Tech & Coworking' },
+  { id: 'health_wellness', label: 'Health & Wellness' },
+  { id: 'quick_commerce', label: 'Quick Commerce' },
+]
+
+const RADIUS_OPTIONS = [
+  { value: 500, label: '500m' },
+  { value: 1000, label: '1 km' },
+  { value: 2000, label: '2 km' },
+]
+
+const LAYER_CONTROLS = [
+  { key: 'competitors', label: 'Competitors', dotCls: 'bg-rose-400' },
+  { key: 'anchors', label: 'Anchors', dotCls: 'bg-emerald-400' },
+  { key: 'synergy', label: 'Synergy', dotCls: 'bg-cyan-400' },
+  { key: 'heatmap', label: 'Heatmap', dotCls: 'bg-amber-400' },
+]
+
+const BUCKET_LABELS = {
+  competitors: 'Competitor',
+  demand_anchors: 'Demand Anchor',
+  complementary: 'Complementary',
+}
+
+const CATCHMENT_SOURCE_ID = 'locentis-catchment-src'
+const CATCHMENT_FILL_ID = 'locentis-catchment-fill'
+const CATCHMENT_LINE_ID = 'locentis-catchment-outline'
+const POIS_SOURCE_ID = 'locentis-pois-src'
+const POIS_HEATMAP_ID = 'locentis-pois-heatmap'
+const POIS_CIRCLE_ID = 'locentis-pois-circles'
+
 /**
- * Creates a styled emerald/teal Mapbox marker element.
- * Visual scale animations live on an inner span so they never interfere with
- * Mapbox GL JS positioning transforms on the outer marker wrapper.
+ * Generates a 64-vertex geodesic GeoJSON circle polygon around (lng, lat).
  */
+function buildCatchmentGeoJson(lng, lat, radiusM, vertices = 64) {
+  const earthRadiusM = 6371000
+  const latRad = (lat * Math.PI) / 180
+  const lngRad = (lng * Math.PI) / 180
+  const angularDistance = radiusM / earthRadiusM
+
+  const coordinates = []
+  for (let i = 0; i <= vertices; i += 1) {
+    const bearing = (2 * Math.PI * i) / vertices
+    const destLat = Math.asin(
+      Math.sin(latRad) * Math.cos(angularDistance) +
+        Math.cos(latRad) * Math.sin(angularDistance) * Math.cos(bearing),
+    )
+    const destLng =
+      lngRad +
+      Math.atan2(
+        Math.sin(bearing) * Math.sin(angularDistance) * Math.cos(latRad),
+        Math.cos(angularDistance) - Math.sin(latRad) * Math.sin(destLat),
+      )
+    coordinates.push([
+      Number(((destLng * 180) / Math.PI).toFixed(6)),
+      Number(((destLat * 180) / Math.PI).toFixed(6)),
+    ])
+  }
+
+  return {
+    type: 'FeatureCollection',
+    features: [
+      {
+        type: 'Feature',
+        properties: { radius_m: radiusM },
+        geometry: {
+          type: 'Polygon',
+          coordinates: [coordinates],
+        },
+      },
+    ],
+  }
+}
+
+function buildPoisGeoJson(siteAnalysis) {
+  if (!siteAnalysis?.pois) {
+    return { type: 'FeatureCollection', features: [] }
+  }
+
+  const bucketWeight = {
+    demand_anchors: 1.3,
+    complementary: 1.0,
+    competitors: 0.9,
+  }
+
+  const allPois = [
+    ...(siteAnalysis.pois.competitors || []),
+    ...(siteAnalysis.pois.demand_anchors || []),
+    ...(siteAnalysis.pois.complementary || []),
+  ]
+
+  return {
+    type: 'FeatureCollection',
+    features: allPois.map((poi) => ({
+      type: 'Feature',
+      properties: {
+        id: poi.id,
+        name: poi.name,
+        bucket: poi.bucket,
+        osm_type: poi.osm_type,
+        distance_m: poi.distance_m,
+        weight: bucketWeight[poi.bucket] || 1.0,
+      },
+      geometry: {
+        type: 'Point',
+        coordinates: [poi.lng, poi.lat],
+      },
+    })),
+  }
+}
+
 function createMarkerElement(hotspot) {
   const button = document.createElement('button')
   button.type = 'button'
@@ -55,9 +165,19 @@ function createMarkerElement(hotspot) {
   return button
 }
 
-/**
- * Updates visual highlight state for an active marker element.
- */
+function createTargetPinElement() {
+  const wrap = document.createElement('div')
+  wrap.setAttribute('aria-label', 'Target scan location pin')
+  wrap.style.cssText =
+    'width:22px;height:22px;border-radius:9999px;background:rgba(255,255,255,0.18);border:2px solid #34d399;display:flex;align-items:center;justify-content:center;box-shadow:0 0 16px rgba(52,211,153,0.7);pointer-events:none;'
+
+  const dot = document.createElement('span')
+  dot.style.cssText =
+    'width:8px;height:8px;border-radius:9999px;background:#ffffff;'
+  wrap.appendChild(dot)
+  return wrap
+}
+
 function setMarkerActiveState(button, isActive) {
   button.dataset.active = isActive ? 'true' : 'false'
   const halo = button.querySelector('[data-role="halo"]')
@@ -74,9 +194,6 @@ function setMarkerActiveState(button, isActive) {
   }
 }
 
-/**
- * Builds a dark-themed DOM node for Mapbox popups without raw HTML string interpolation.
- */
 function createPopupContent(hotspot) {
   const root = document.createElement('div')
   root.style.cssText = 'min-width:210px;max-width:250px;font-family:inherit;'
@@ -115,22 +232,134 @@ function createPopupContent(hotspot) {
   return root
 }
 
+function createPoiPopupContent(props) {
+  const root = document.createElement('div')
+  root.style.cssText = 'min-width:190px;max-width:240px;font-family:inherit;'
+
+  const topRow = document.createElement('div')
+  topRow.style.cssText =
+    'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;padding-right:16px;'
+
+  const bucket = String(props.bucket || 'complementary')
+  const badgeColor =
+    bucket === 'competitors'
+      ? '#fda4af'
+      : bucket === 'demand_anchors'
+        ? '#6ee7b7'
+        : '#67e8f9'
+
+  const badge = document.createElement('span')
+  badge.textContent = BUCKET_LABELS[bucket] || bucket
+  badge.style.cssText = `font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;color:${badgeColor};`
+
+  const dist = document.createElement('span')
+  dist.textContent = `${Math.round(Number(props.distance_m || 0))} m`
+  dist.style.cssText = 'font-size:11px;font-weight:600;color:#cbd5e1;'
+
+  topRow.appendChild(badge)
+  topRow.appendChild(dist)
+
+  const title = document.createElement('h4')
+  title.textContent = String(props.name || 'OSM Point of Interest')
+  title.style.cssText =
+    'margin:0 0 3px 0;font-size:12.5px;font-weight:600;line-height:1.3;color:#f8fafc;'
+
+  const osmTag = document.createElement('p')
+  osmTag.textContent = String(props.osm_type || '').replace(':', ' = ')
+  osmTag.style.cssText =
+    'margin:0;font-family:monospace;font-size:10.5px;color:#94a3b8;'
+
+  root.appendChild(topRow)
+  root.appendChild(title)
+  root.appendChild(osmTag)
+
+  return root
+}
+
+function syncGeoJsonLayers(
+  map,
+  { targetCoords, scanRadius, siteAnalysis, layerToggles },
+) {
+  const catchmentSrc = map.getSource(CATCHMENT_SOURCE_ID)
+  if (catchmentSrc) {
+    catchmentSrc.setData(
+      targetCoords
+        ? buildCatchmentGeoJson(targetCoords.lng, targetCoords.lat, scanRadius)
+        : { type: 'FeatureCollection', features: [] },
+    )
+  }
+
+  const poisSrc = map.getSource(POIS_SOURCE_ID)
+  if (poisSrc) {
+    poisSrc.setData(buildPoisGeoJson(siteAnalysis))
+  }
+
+  if (map.getLayer(POIS_CIRCLE_ID)) {
+    const activeBuckets = []
+    if (layerToggles.competitors) activeBuckets.push('competitors')
+    if (layerToggles.anchors) activeBuckets.push('demand_anchors')
+    if (layerToggles.synergy) activeBuckets.push('complementary')
+    map.setFilter(POIS_CIRCLE_ID, [
+      'in',
+      ['get', 'bucket'],
+      ['literal', activeBuckets],
+    ])
+  }
+
+  if (map.getLayer(POIS_HEATMAP_ID)) {
+    map.setLayoutProperty(
+      POIS_HEATMAP_ID,
+      'visibility',
+      layerToggles.heatmap ? 'visible' : 'none',
+    )
+  }
+}
+
 /**
- * Interactive Mapbox GL JS workspace displaying city centers, floating coordinate
- * badges, commercial hotspot markers/popups, and synchronized hotspot navigation.
+ * Interactive Mapbox GL JS workspace displaying India city centers, click-anywhere
+ * spatial scanning, geodesic catchment circles, live OSM POI & heatmap layers, and hotspots.
  *
  * @param {object} props
- * @param {object | null} props.cityData - Resolved city intelligence profile.
- * @param {boolean} [props.isSearching=false] - True while forward geocoding is running.
- * @param {object | null} [props.focusedHotspot=null] - Currently focused hotspot synced with charts.
- * @param {(hotspot: object | null) => void} [props.onSelectHotspot] - Updates shared focused hotspot.
+ * @param {object | null} props.cityData
+ * @param {boolean} [props.isSearching=false]
+ * @param {object | null} [props.focusedHotspot=null]
+ * @param {(hotspot: object | null) => void} [props.onSelectHotspot]
+ * @param {string} props.scanCategory
+ * @param {(category: string) => void} props.onScanCategoryChange
+ * @param {number} props.scanRadius
+ * @param {(radius: number) => void} props.onScanRadiusChange
+ * @param {{ lat: number, lng: number } | null} props.targetCoords
+ * @param {(coords: { lat: number, lng: number }) => void} props.onScanLocation
+ * @param {object | null} props.siteAnalysis
+ * @param {boolean} [props.isAnalyzingSite=false]
+ * @param {Error | null} [props.siteAnalysisError=null]
  */
 export default function MapCanvas({
   cityData,
   isSearching = false,
   focusedHotspot = null,
   onSelectHotspot,
+  scanCategory,
+  onScanCategoryChange,
+  scanRadius,
+  onScanRadiusChange,
+  targetCoords,
+  onScanLocation,
+  siteAnalysis,
+  isAnalyzingSite = false,
+  siteAnalysisError = null,
 }) {
+  const [layerToggles, setLayerToggles] = useState({
+    competitors: true,
+    anchors: true,
+    synergy: true,
+    heatmap: true,
+  })
+
+  const toggleLayer = (key) => {
+    setLayerToggles((prev) => ({ ...prev, [key]: !prev[key] }))
+  }
+
   const mapboxReady = hasMapboxToken()
 
   if (!mapboxReady) {
@@ -140,6 +369,16 @@ export default function MapCanvas({
         isSearching={isSearching}
         focusedHotspot={focusedHotspot}
         onSelectHotspot={onSelectHotspot}
+        scanCategory={scanCategory}
+        onScanCategoryChange={onScanCategoryChange}
+        scanRadius={scanRadius}
+        onScanRadiusChange={onScanRadiusChange}
+        layerToggles={layerToggles}
+        onToggleLayer={toggleLayer}
+        targetCoords={targetCoords}
+        siteAnalysis={siteAnalysis}
+        isAnalyzingSite={isAnalyzingSite}
+        siteAnalysisError={siteAnalysisError}
       />
     )
   }
@@ -150,6 +389,17 @@ export default function MapCanvas({
       isSearching={isSearching}
       focusedHotspot={focusedHotspot}
       onSelectHotspot={onSelectHotspot}
+      scanCategory={scanCategory}
+      onScanCategoryChange={onScanCategoryChange}
+      scanRadius={scanRadius}
+      onScanRadiusChange={onScanRadiusChange}
+      layerToggles={layerToggles}
+      onToggleLayer={toggleLayer}
+      targetCoords={targetCoords}
+      onScanLocation={onScanLocation}
+      siteAnalysis={siteAnalysis}
+      isAnalyzingSite={isAnalyzingSite}
+      siteAnalysisError={siteAnalysisError}
     />
   )
 }
@@ -159,20 +409,52 @@ function LiveMapboxCanvas({
   isSearching,
   focusedHotspot,
   onSelectHotspot,
+  scanCategory,
+  onScanCategoryChange,
+  scanRadius,
+  onScanRadiusChange,
+  layerToggles,
+  onToggleLayer,
+  targetCoords,
+  onScanLocation,
+  siteAnalysis,
+  isAnalyzingSite,
+  siteAnalysisError,
 }) {
   const mapContainerRef = useRef(null)
   const mapRef = useRef(null)
+  const styleLoadedRef = useRef(false)
   const hotspotEntriesRef = useRef([])
+  const targetMarkerRef = useRef(null)
+  const poiPopupRef = useRef(null)
+
   const focusedHotspotRef = useRef(focusedHotspot)
   const onSelectHotspotRef = useRef(onSelectHotspot)
+  const onScanLocationRef = useRef(onScanLocation)
   const isSwitchingPopupRef = useRef(false)
+  const latestLayerStateRef = useRef({
+    targetCoords,
+    scanRadius,
+    siteAnalysis,
+    layerToggles,
+  })
 
   useEffect(() => {
     focusedHotspotRef.current = focusedHotspot
     onSelectHotspotRef.current = onSelectHotspot
-  }, [focusedHotspot, onSelectHotspot])
+    onScanLocationRef.current = onScanLocation
+  }, [focusedHotspot, onSelectHotspot, onScanLocation])
 
-  // Initialize Mapbox GL JS instance once and clean up on unmount.
+  useEffect(() => {
+    latestLayerStateRef.current = {
+      targetCoords,
+      scanRadius,
+      siteAnalysis,
+      layerToggles,
+    }
+  }, [targetCoords, scanRadius, siteAnalysis, layerToggles])
+
+  // Initialize Mapbox GL JS instance, GeoJSON layers, and click-to-scan listeners.
   useEffect(() => {
     const container = mapContainerRef.current
     if (!container) return undefined
@@ -190,13 +472,152 @@ function LiveMapboxCanvas({
     map.addControl(new mapboxgl.NavigationControl({ showCompass: true }), 'top-right')
     mapRef.current = map
 
+    map.on('load', () => {
+      styleLoadedRef.current = true
+
+      map.addSource(CATCHMENT_SOURCE_ID, {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      })
+
+      map.addLayer({
+        id: CATCHMENT_FILL_ID,
+        type: 'fill',
+        source: CATCHMENT_SOURCE_ID,
+        paint: {
+          'fill-color': '#10b981',
+          'fill-opacity': 0.1,
+        },
+      })
+
+      map.addLayer({
+        id: CATCHMENT_LINE_ID,
+        type: 'line',
+        source: CATCHMENT_SOURCE_ID,
+        paint: {
+          'line-color': '#34d399',
+          'line-width': 1.75,
+          'line-dasharray': [2, 2],
+        },
+      })
+
+      map.addSource(POIS_SOURCE_ID, {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      })
+
+      map.addLayer({
+        id: POIS_HEATMAP_ID,
+        type: 'heatmap',
+        source: POIS_SOURCE_ID,
+        maxzoom: 16,
+        paint: {
+          'heatmap-weight': ['coalesce', ['get', 'weight'], 1],
+          'heatmap-intensity': ['interpolate', ['linear'], ['zoom'], 10, 0.8, 15, 1.8],
+          'heatmap-radius': ['interpolate', ['linear'], ['zoom'], 10, 14, 15, 28],
+          'heatmap-opacity': 0.55,
+          'heatmap-color': [
+            'interpolate',
+            ['linear'],
+            ['heatmap-density'],
+            0,
+            'rgba(245, 158, 11, 0)',
+            0.25,
+            'rgba(245, 158, 11, 0.35)',
+            0.6,
+            'rgba(249, 115, 22, 0.65)',
+            1,
+            'rgba(251, 191, 36, 0.9)',
+          ],
+        },
+      })
+
+      map.addLayer({
+        id: POIS_CIRCLE_ID,
+        type: 'circle',
+        source: POIS_SOURCE_ID,
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 4, 15, 7],
+          'circle-color': [
+            'match',
+            ['get', 'bucket'],
+            'competitors',
+            '#f43f5e',
+            'demand_anchors',
+            '#10b981',
+            'complementary',
+            '#22d3ee',
+            '#94a3b8',
+          ],
+          'circle-stroke-width': 1.5,
+          'circle-stroke-color': '#020617',
+          'circle-opacity': 0.92,
+        },
+      })
+
+      map.on('mouseenter', POIS_CIRCLE_ID, () => {
+        map.getCanvas().style.cursor = 'pointer'
+      })
+
+      map.on('mouseleave', POIS_CIRCLE_ID, () => {
+        map.getCanvas().style.cursor = ''
+      })
+
+      map.on('click', POIS_CIRCLE_ID, (event) => {
+        const feature = event.features?.[0]
+        if (!feature) return
+
+        if (poiPopupRef.current) {
+          poiPopupRef.current.remove()
+        }
+
+        const coords = feature.geometry?.coordinates
+        if (!Array.isArray(coords) || coords.length < 2) return
+
+        poiPopupRef.current = new mapboxgl.Popup({
+          offset: 12,
+          maxWidth: '260px',
+          className: 'locentis-mapbox-popup',
+        })
+          .setLngLat(coords)
+          .setDOMContent(createPoiPopupContent(feature.properties || {}))
+          .addTo(map)
+      })
+
+      map.on('click', (event) => {
+        if (event.originalEvent?.target?.closest?.('.mapboxgl-marker')) {
+          return
+        }
+        const hitPois = map.getLayer(POIS_CIRCLE_ID)
+          ? map.queryRenderedFeatures(event.point, { layers: [POIS_CIRCLE_ID] })
+          : []
+        if (hitPois.length > 0) return
+
+        onScanLocationRef.current?.({
+          lat: Number(event.lngLat.lat.toFixed(6)),
+          lng: Number(event.lngLat.lng.toFixed(6)),
+        })
+      })
+
+      syncGeoJsonLayers(map, latestLayerStateRef.current)
+    })
+
     const resizeObserver = new ResizeObserver(() => {
       map.resize()
     })
     resizeObserver.observe(container)
 
     return () => {
+      styleLoadedRef.current = false
       resizeObserver.disconnect()
+      if (poiPopupRef.current) {
+        poiPopupRef.current.remove()
+        poiPopupRef.current = null
+      }
+      if (targetMarkerRef.current) {
+        targetMarkerRef.current.remove()
+        targetMarkerRef.current = null
+      }
       for (const entry of hotspotEntriesRef.current) {
         entry.popup.remove()
         entry.marker.remove()
@@ -206,6 +627,35 @@ function LiveMapboxCanvas({
       mapRef.current = null
     }
   }, [])
+
+  // Sync target pin marker, GeoJSON catchment ring, POI dots, and heatmap layers.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
+
+    if (targetMarkerRef.current) {
+      targetMarkerRef.current.remove()
+      targetMarkerRef.current = null
+    }
+
+    if (targetCoords) {
+      targetMarkerRef.current = new mapboxgl.Marker({
+        element: createTargetPinElement(),
+        anchor: 'center',
+      })
+        .setLngLat([targetCoords.lng, targetCoords.lat])
+        .addTo(map)
+    }
+
+    if (styleLoadedRef.current) {
+      syncGeoJsonLayers(map, {
+        targetCoords,
+        scanRadius,
+        siteAnalysis,
+        layerToggles,
+      })
+    }
+  }, [targetCoords, scanRadius, siteAnalysis, layerToggles])
 
   // Sync camera flyTo and commercial hotspot markers whenever cityData changes.
   useEffect(() => {
@@ -336,15 +786,16 @@ function LiveMapboxCanvas({
     }
   }, [focusedHotspot, cityData])
 
-  const coordinates = cityData?.coordinates
-  const formattedCoords = coordinates
-    ? `${coordinates[1].toFixed(4)}°, ${coordinates[0].toFixed(4)}°`
-    : null
+  const displayCoords = targetCoords
+    ? `${targetCoords.lat.toFixed(4)}°, ${targetCoords.lng.toFixed(4)}°`
+    : cityData?.coordinates
+      ? `${cityData.coordinates[1].toFixed(4)}°, ${cityData.coordinates[0].toFixed(4)}°`
+      : null
 
   return (
     <section
       aria-label="Interactive map workspace"
-      className="relative flex min-h-[460px] flex-col overflow-hidden rounded-2xl border border-slate-800/90 bg-slate-900/60 shadow-xl shadow-black/30 lg:sticky lg:top-[8.25rem] lg:h-[calc(100vh-9.75rem)]"
+      className="relative flex min-h-[500px] flex-col overflow-hidden rounded-2xl border border-slate-800/90 bg-slate-900/60 shadow-xl shadow-black/30 lg:sticky lg:top-[8.25rem] lg:h-[calc(100vh-9.75rem)]"
     >
       {/* Mapbox mount node */}
       <div
@@ -353,34 +804,22 @@ function LiveMapboxCanvas({
         aria-label="Mapbox interactive city map"
       />
 
-      {/* Top floating legend / active city overlay (kept clear of top-right Mapbox controls) */}
-      <div className="pointer-events-none relative z-10 flex flex-wrap items-center gap-2 p-4 pr-14">
-        <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-slate-700/80 bg-slate-950/85 px-3 py-1.5 text-xs font-medium text-slate-200 shadow-lg backdrop-blur-md">
-          {isSearching ? (
-            <>
-              <Loader2
-                className="h-3.5 w-3.5 animate-spin text-emerald-400"
-                aria-hidden="true"
-              />
-              <span>Geocoding target city...</span>
-            </>
-          ) : (
-            <>
-              <span className="h-2 w-2 rounded-full bg-emerald-400" />
-              <span>Mapbox Dark • Live</span>
-            </>
-          )}
-        </div>
+      {/* Top overlays: status + city/coords + floating Spatial Scan Control Bar */}
+      <div className="pointer-events-none relative z-10 space-y-2 p-3.5 pr-14">
+        <div className="flex flex-wrap items-center gap-2">
+          <ScanStatusPill
+            isSearching={isSearching}
+            isAnalyzingSite={isAnalyzingSite}
+            siteAnalysis={siteAnalysis}
+            siteAnalysisError={siteAnalysisError}
+            hasMapbox
+          />
 
-        {cityData ? (
-          <>
+          {cityData ? (
             <div className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-slate-950/85 px-3 py-1.5 text-xs font-medium text-emerald-300 shadow-lg backdrop-blur-md">
               <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>
-                {cityData.name}
-                {cityData.country && cityData.country !== 'Estimated Market Profile'
-                  ? `, ${cityData.country}`
-                  : ''}
+                {cityData.name}, {cityData.country}
               </span>
               {cityData.isEstimated && (
                 <span className="ml-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-300">
@@ -388,23 +827,32 @@ function LiveMapboxCanvas({
                 </span>
               )}
             </div>
+          ) : (
+            <div className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-slate-800 bg-slate-950/80 px-3 py-1.5 text-xs text-slate-300 backdrop-blur-md">
+              <Navigation className="h-3.5 w-3.5 text-teal-400" aria-hidden="true" />
+              <span>Click anywhere inside India to scan live OSM POIs</span>
+            </div>
+          )}
 
-            {formattedCoords && (
-              <div className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-teal-500/30 bg-slate-950/85 px-3 py-1.5 font-mono text-[11px] text-teal-300 shadow-lg backdrop-blur-md">
-                <Globe2
-                  className="h-3.5 w-3.5 shrink-0 text-teal-400"
-                  aria-hidden="true"
-                />
-                <span>{formattedCoords}</span>
-              </div>
-            )}
-          </>
-        ) : (
-          <div className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-slate-800 bg-slate-950/80 px-3 py-1.5 text-xs text-slate-400 backdrop-blur-md">
-            <Navigation className="h-3.5 w-3.5 text-teal-400" aria-hidden="true" />
-            <span>Select an Indian Quick Hub or search any Indian city to fly in</span>
-          </div>
-        )}
+          {displayCoords && (
+            <div className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-teal-500/30 bg-slate-950/85 px-3 py-1.5 font-mono text-[11px] text-teal-300 shadow-lg backdrop-blur-md">
+              <Globe2
+                className="h-3.5 w-3.5 shrink-0 text-teal-400"
+                aria-hidden="true"
+              />
+              <span>{displayCoords}</span>
+            </div>
+          )}
+        </div>
+
+        <SpatialControlBar
+          scanCategory={scanCategory}
+          onScanCategoryChange={onScanCategoryChange}
+          scanRadius={scanRadius}
+          onScanRadiusChange={onScanRadiusChange}
+          layerToggles={layerToggles}
+          onToggleLayer={onToggleLayer}
+        />
       </div>
 
       {/* Bottom clickable commercial hotspot bar */}
@@ -417,7 +865,7 @@ function LiveMapboxCanvas({
                 {cityData.hotspots.length} Commercial Hotspots
               </span>
               <span className="text-[11px] text-slate-400">
-                Click a hotspot to inspect
+                Click a hotspot to fly &amp; scan
               </span>
             </div>
 
@@ -456,18 +904,28 @@ function MapPlaceholderFallback({
   isSearching,
   focusedHotspot,
   onSelectHotspot,
+  scanCategory,
+  onScanCategoryChange,
+  scanRadius,
+  onScanRadiusChange,
+  layerToggles,
+  onToggleLayer,
+  targetCoords,
+  siteAnalysis,
+  isAnalyzingSite,
+  siteAnalysisError,
 }) {
-  const coordinates = cityData?.coordinates
-  const formattedCoords = coordinates
-    ? `${coordinates[1].toFixed(4)}°, ${coordinates[0].toFixed(4)}°`
-    : null
+  const displayCoords = targetCoords
+    ? `${targetCoords.lat.toFixed(4)}°, ${targetCoords.lng.toFixed(4)}°`
+    : cityData?.coordinates
+      ? `${cityData.coordinates[1].toFixed(4)}°, ${cityData.coordinates[0].toFixed(4)}°`
+      : null
 
   return (
     <section
       aria-label="Interactive map workspace"
-      className="relative flex min-h-[420px] flex-col justify-between overflow-hidden rounded-2xl border border-slate-800/90 bg-slate-900/60 p-5 shadow-xl shadow-black/30 lg:sticky lg:top-[8.25rem] lg:h-[calc(100vh-9.75rem)]"
+      className="relative flex min-h-[480px] flex-col justify-between overflow-hidden rounded-2xl border border-slate-800/90 bg-slate-900/60 p-4 shadow-xl shadow-black/30 sm:p-5 lg:sticky lg:top-[8.25rem] lg:h-[calc(100vh-9.75rem)]"
     >
-      {/* Subtle geospatial grid backdrop */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 opacity-35"
@@ -482,65 +940,61 @@ function MapPlaceholderFallback({
         className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(16,185,129,0.12),transparent_65%)]"
       />
 
-      {/* Top status bar */}
-      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="inline-flex items-center gap-2 rounded-full border border-slate-700/80 bg-slate-950/80 px-3 py-1.5 text-xs font-medium text-slate-300 backdrop-blur-sm">
-          {isSearching ? (
-            <>
-              <Loader2
-                className="h-3.5 w-3.5 animate-spin text-emerald-400"
-                aria-hidden="true"
-              />
-              <span>Preparing city data...</span>
-            </>
-          ) : (
-            <>
-              <span className="h-2 w-2 rounded-full bg-amber-400" />
-              <span>Mapbox Token Required</span>
-            </>
+      {/* Top status & Spatial Scan Control Bar */}
+      <div className="relative z-10 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <ScanStatusPill
+            isSearching={isSearching}
+            isAnalyzingSite={isAnalyzingSite}
+            siteAnalysis={siteAnalysis}
+            siteAnalysisError={siteAnalysisError}
+            hasMapbox={false}
+          />
+
+          {cityData && (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300 backdrop-blur-sm">
+                <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {cityData.name}, {cityData.country}
+                </span>
+              </div>
+
+              {displayCoords && (
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-teal-500/30 bg-slate-950/85 px-3 py-1.5 font-mono text-[11px] text-teal-300 backdrop-blur-sm">
+                  <Globe2
+                    className="h-3.5 w-3.5 shrink-0 text-teal-400"
+                    aria-hidden="true"
+                  />
+                  <span>{displayCoords}</span>
+                </div>
+              )}
+            </div>
           )}
         </div>
 
-        {cityData && (
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300 backdrop-blur-sm">
-              <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>
-                {cityData.name}
-                {!cityData.isEstimated ? `, ${cityData.country}` : ''}
-              </span>
-              {cityData.isEstimated && (
-                <span className="ml-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-300">
-                  Estimated
-                </span>
-              )}
-            </div>
-
-            {formattedCoords && (
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-teal-500/30 bg-slate-950/85 px-3 py-1.5 font-mono text-[11px] text-teal-300 backdrop-blur-sm">
-                <Globe2
-                  className="h-3.5 w-3.5 shrink-0 text-teal-400"
-                  aria-hidden="true"
-                />
-                <span>{formattedCoords}</span>
-              </div>
-            )}
-          </div>
-        )}
+        <SpatialControlBar
+          scanCategory={scanCategory}
+          onScanCategoryChange={onScanCategoryChange}
+          scanRadius={scanRadius}
+          onScanRadiusChange={onScanRadiusChange}
+          layerToggles={layerToggles}
+          onToggleLayer={onToggleLayer}
+        />
       </div>
 
-      {/* Centered token setup instruction card */}
-      <div className="relative z-10 my-auto flex items-center justify-center py-8">
-        <div className="w-full max-w-lg rounded-2xl border border-slate-800 bg-slate-950/90 p-7 text-center shadow-2xl shadow-black/50 backdrop-blur-md">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-500/20 to-teal-500/10 text-emerald-400">
-            <Map className="h-7 w-7" aria-hidden="true" />
+      {/* Centered token setup / active hotspot card */}
+      <div className="relative z-10 my-auto flex items-center justify-center py-6">
+        <div className="w-full max-w-lg rounded-2xl border border-slate-800 bg-slate-950/90 p-6 text-center shadow-2xl shadow-black/50 backdrop-blur-md">
+          <div className="mx-auto mb-3.5 flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-500/20 to-teal-500/10 text-emerald-400">
+            <Map className="h-6 w-6" aria-hidden="true" />
           </div>
 
-          <h2 className="text-lg font-semibold tracking-tight text-slate-100">
+          <h2 className="text-base font-semibold tracking-tight text-slate-100 sm:text-lg">
             Interactive Map Canvas — Ready for Mapbox
           </h2>
 
-          <div className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-left">
+          <div className="mt-3.5 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-left">
             <div className="flex items-start gap-2.5">
               <KeyRound
                 className="mt-0.5 h-4 w-4 shrink-0 text-amber-300"
@@ -548,54 +1002,45 @@ function MapPlaceholderFallback({
               />
               <div className="text-xs leading-relaxed text-slate-300">
                 <p className="font-medium text-amber-200">
-                  Enable interactive Mapbox GL JS maps &amp; live geocoding
+                  Add a Mapbox token for click-anywhere map rendering
                 </p>
                 <p className="mt-1 text-slate-400">
                   Add{' '}
                   <code className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] text-emerald-300">
                     VITE_MAPBOX_TOKEN=your_token
                   </code>{' '}
-                  to a <code className="font-mono text-slate-200">.env</code>{' '}
-                  file in the project root and restart Vite.
+                  to <code className="font-mono text-slate-200">.env</code> and
+                  restart Vite. Spatial scans still run automatically via city
+                  and hotspot selection.
                 </p>
               </div>
             </div>
           </div>
 
           {cityData && (
-            <>
-              <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-1 text-xs font-medium text-emerald-300">
-                <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>
-                  {cityData.hotspots.length} Commercial Hotspots Loaded — Ready
-                  for Mapbox
-                </span>
-              </div>
-
-              <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
-                {cityData.hotspots.map((hotspot) => {
-                  const isActive = focusedHotspot?.name === hotspot.name
-                  return (
-                    <button
-                      key={hotspot.name}
-                      type="button"
-                      onClick={() => onSelectHotspot?.(hotspot)}
-                      aria-pressed={isActive}
-                      className={`cursor-pointer rounded-lg border px-2.5 py-1 text-[11px] transition ${
-                        isActive
-                          ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200'
-                          : 'border-slate-800 bg-slate-900/90 text-slate-300 hover:border-slate-700 hover:text-slate-100'
-                      }`}
-                    >
-                      {hotspot.name}
-                    </button>
-                  )
-                })}
-              </div>
-            </>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5">
+              {cityData.hotspots.map((hotspot) => {
+                const isActive = focusedHotspot?.name === hotspot.name
+                return (
+                  <button
+                    key={hotspot.name}
+                    type="button"
+                    onClick={() => onSelectHotspot?.(hotspot)}
+                    aria-pressed={isActive}
+                    className={`cursor-pointer rounded-lg border px-2.5 py-1 text-[11px] transition ${
+                      isActive
+                        ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200'
+                        : 'border-slate-800 bg-slate-900/90 text-slate-300 hover:border-slate-700 hover:text-slate-100'
+                    }`}
+                  >
+                    {hotspot.name}
+                  </button>
+                )
+              })}
+            </div>
           )}
 
-          <div className="mt-5 flex items-center justify-center gap-4 border-t border-slate-800/80 pt-4 text-xs text-slate-500">
+          <div className="mt-4 flex items-center justify-center gap-4 border-t border-slate-800/80 pt-3.5 text-xs text-slate-500">
             <span className="inline-flex items-center gap-1.5">
               <Layers className="h-3.5 w-3.5 text-teal-400" aria-hidden="true" />
               Spatial Layers Ready
@@ -603,20 +1048,169 @@ function MapPlaceholderFallback({
             <span aria-hidden="true" className="text-slate-700">
               •
             </span>
-            <span>Dark Slate Cartography</span>
+            <span>India Backend Connected</span>
           </div>
         </div>
       </div>
 
       {/* Bottom coordinate footer */}
       <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-        <span>Locentis 3-Layer Architecture • Map Service Ready</span>
+        <span>Locentis Spatial Engine • FastAPI + OSM</span>
         <span className="font-mono text-[11px] text-slate-500">
           {cityData
-            ? `QUERY: ${cityData.name.toUpperCase()} • ZOOM ${cityData.zoom}`
+            ? `QUERY: ${cityData.name.toUpperCase()} • ${scanRadius}M`
             : 'NO CITY SELECTED'}
         </span>
       </div>
     </section>
+  )
+}
+
+function SpatialControlBar({
+  scanCategory,
+  onScanCategoryChange,
+  scanRadius,
+  onScanRadiusChange,
+  layerToggles,
+  onToggleLayer,
+}) {
+  return (
+    <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border border-slate-800/90 bg-slate-950/90 p-2 shadow-xl backdrop-blur-md">
+      {/* Category Selector */}
+      <div className="flex items-center gap-1.5">
+        <Crosshair
+          className="h-3.5 w-3.5 shrink-0 text-emerald-400"
+          aria-hidden="true"
+        />
+        <select
+          value={scanCategory}
+          onChange={(event) => onScanCategoryChange?.(event.target.value)}
+          aria-label="Business category for spatial scan"
+          className="cursor-pointer rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-100 focus:border-emerald-500/60 focus:outline-none"
+        >
+          {SCAN_CATEGORIES.map((cat) => (
+            <option key={cat.id} value={cat.id}>
+              {cat.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {/* Radius Pills */}
+      <div
+        role="group"
+        aria-label="Catchment radius"
+        className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/75 p-0.5"
+      >
+        {RADIUS_OPTIONS.map((opt) => {
+          const active = scanRadius === opt.value
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => onScanRadiusChange?.(opt.value)}
+              aria-pressed={active}
+              className={`cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                active
+                  ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {opt.label}
+            </button>
+          )
+        })}
+      </div>
+
+      {/* Map Layer Toggles */}
+      <div
+        role="group"
+        aria-label="Map layer toggles"
+        className="flex flex-wrap items-center gap-1"
+      >
+        {LAYER_CONTROLS.map(({ key, label, dotCls }) => {
+          const enabled = layerToggles[key]
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => onToggleLayer(key)}
+              aria-pressed={enabled}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
+                enabled
+                  ? 'border-slate-700 bg-slate-900 text-slate-200'
+                  : 'border-slate-800/70 bg-slate-950/60 text-slate-500 line-through'
+              }`}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  enabled ? dotCls : 'bg-slate-600'
+                }`}
+              />
+              <span>{label}</span>
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+function ScanStatusPill({
+  isSearching,
+  isAnalyzingSite,
+  siteAnalysis,
+  siteAnalysisError,
+  hasMapbox,
+}) {
+  if (isSearching || isAnalyzingSite) {
+    return (
+      <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-emerald-500/35 bg-slate-950/85 px-3 py-1.5 text-xs font-medium text-emerald-300 shadow-lg backdrop-blur-md">
+        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+        <span>{isAnalyzingSite ? 'Scanning OSM...' : 'Geocoding city...'}</span>
+      </div>
+    )
+  }
+
+  if (siteAnalysisError?.code === 'BACKEND_OFFLINE') {
+    return (
+      <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-rose-500/40 bg-slate-950/90 px-3 py-1.5 text-xs font-medium text-rose-300 shadow-lg backdrop-blur-md">
+        <span className="h-2 w-2 rounded-full bg-rose-400" />
+        <span>API Offline — Start FastAPI on :8000</span>
+      </div>
+    )
+  }
+
+  if (siteAnalysisError) {
+    return (
+      <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-amber-500/40 bg-slate-950/90 px-3 py-1.5 text-xs font-medium text-amber-300 shadow-lg backdrop-blur-md">
+        <span className="h-2 w-2 rounded-full bg-amber-400" />
+        <span>Scan Warning</span>
+      </div>
+    )
+  }
+
+  if (siteAnalysis) {
+    return (
+      <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-slate-700/80 bg-slate-950/85 px-3 py-1.5 text-xs font-medium text-slate-200 shadow-lg backdrop-blur-md">
+        <span
+          className={`h-2 w-2 rounded-full ${
+            siteAnalysis.cache_hit ? 'bg-cyan-400' : 'bg-emerald-400'
+          }`}
+        />
+        <span>{siteAnalysis.cache_hit ? 'SQLite Cache Hit' : 'Live OSM'}</span>
+      </div>
+    )
+  }
+
+  return (
+    <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-slate-700/80 bg-slate-950/85 px-3 py-1.5 text-xs font-medium text-slate-300 shadow-lg backdrop-blur-md">
+      <span
+        className={`h-2 w-2 rounded-full ${
+          hasMapbox ? 'bg-emerald-400' : 'bg-amber-400'
+        }`}
+      />
+      <span>{hasMapbox ? 'Mapbox Dark • Live' : 'Mapbox Token Optional'}</span>
+    </div>
   )
 }
