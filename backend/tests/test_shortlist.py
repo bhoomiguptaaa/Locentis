@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 import sys
 from pathlib import Path
@@ -89,6 +91,7 @@ def _build_site_analysis(
 
 @pytest.fixture()
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("LOCENTIS_DB_PATH", str(tmp_path / "shortlist_test.db"))
     with TestClient(app) as test_client:
         yield test_client

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import math
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
@@ -157,7 +159,7 @@ def _matches_rules(tags: Dict[str, Any], rules: Tuple[TagRule, ...]) -> Optional
     return None
 
 
-def classify_element(
+def classify_osm_tags(
     tags: Dict[str, Any],
     business_category: str,
 ) -> Optional[Tuple[str, str]]:
@@ -179,6 +181,14 @@ def classify_element(
     return None
 
 
+def classify_element(
+    tags: Dict[str, Any],
+    business_category: str,
+) -> Optional[Tuple[str, str]]:
+    """Backward-compatible wrapper around classify_osm_tags for Overpass elements."""
+    return classify_osm_tags(tags, business_category)
+
+
 def _extract_coordinates(element: Dict[str, Any]) -> Optional[Tuple[float, float]]:
     if "lat" in element and "lon" in element:
         return (float(element["lat"]), float(element["lon"]))
@@ -190,7 +200,8 @@ def _extract_coordinates(element: Dict[str, Any]) -> Optional[Tuple[float, float
     return None
 
 
-def _resolve_poi_name(tags: Dict[str, Any], osm_type: str) -> str:
+def resolve_poi_name(tags: Dict[str, Any], osm_type: str) -> str:
+    """Resolve a human-readable POI name from OSM tags or fallback to tag label."""
     for key in ("name", "name:en", "brand", "operator"):
         value = tags.get(key)
         if isinstance(value, str) and value.strip():
@@ -198,6 +209,10 @@ def _resolve_poi_name(tags: Dict[str, Any], osm_type: str) -> str:
 
     raw_label = osm_type.split(":", 1)[-1].replace("_", " ").title()
     return f"Unnamed {raw_label}"
+
+
+def _resolve_poi_name(tags: Dict[str, Any], osm_type: str) -> str:
+    return resolve_poi_name(tags, osm_type)
 
 
 def normalize_overpass_elements(
@@ -219,7 +234,7 @@ def normalize_overpass_elements(
         if not isinstance(tags, dict):
             continue
 
-        classification = classify_element(tags, business_category)
+        classification = classify_osm_tags(tags, business_category)
         if classification is None:
             continue
 
@@ -241,7 +256,7 @@ def normalize_overpass_elements(
         buckets[bucket].append(
             {
                 "id": poi_id,
-                "name": _resolve_poi_name(tags, osm_type),
+                "name": resolve_poi_name(tags, osm_type),
                 "bucket": bucket,
                 "osm_type": osm_type,
                 "lat": round(poi_lat, 6),

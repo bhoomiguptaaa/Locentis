@@ -1,0 +1,708 @@
+from __future__ import annotations
+
+import json
+import os
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
+
+from app.models.schemas import (
+    SavedSiteDetail,
+    SavedSiteSummary,
+    SiteAnalyzeResponse,
+    UnitEconomicsResponse,
+)
+from app.services.overpass_service import (
+    CATEGORY_TAG_SPECS,
+    classify_osm_tags,
+    resolve_poi_name,
+)
+
+OSM_TAG_COLUMNS: Tuple[str, ...] = (
+    "amenity",
+    "shop",
+    "office",
+    "railway",
+    "public_transport",
+    "highway",
+    "leisure",
+    "landuse",
+)
+
+_pool: Optional[ConnectionPool] = None
+_pool_dsn: Optional[str] = None
+_schema_initialized_dsn: Optional[str] = None
+
+
+def get_database_url() -> str:
+    """Return configured PostgreSQL/PostGIS DSN if present, otherwise empty string."""
+    return os.getenv("DATABASE_URL", "").strip()
+
+
+def is_postgis_enabled() -> bool:
+    """Return True when DATABASE_URL points to a PostgreSQL/PostGIS instance."""
+    dsn = get_database_url().lower()
+    return dsn.startswith("postgresql://") or dsn.startswith("postgres://")
+
+
+def _validate_postgres_dsn(dsn: str) -> str:
+    cleaned = dsn.strip()
+    lowered = cleaned.lower()
+    if not (lowered.startswith("postgresql://") or lowered.startswith("postgres://")):
+        raise ValueError(
+            "DATABASE_URL must start with 'postgresql://' or 'postgres://' for PostGIS mode."
+        )
+    return cleaned
+
+
+def init_postgis_pool(
+    dsn: Optional[str] = None,
+    initialize_schema: bool = True,
+) -> ConnectionPool:
+    """Initialize the global psycopg ConnectionPool and optionally ensure PostGIS schema."""
+    global _pool, _pool_dsn, _schema_initialized_dsn
+
+    target_dsn = _validate_postgres_dsn(dsn if dsn is not None else get_database_url())
+
+    if _pool is not None and _pool_dsn != target_dsn:
+        close_postgis_pool()
+
+    if _pool is None:
+        _pool = ConnectionPool(
+            conninfo=target_dsn,
+            min_size=1,
+            max_size=10,
+            kwargs={"row_factory": dict_row},
+            open=True,
+        )
+        _pool_dsn = target_dsn
+
+    if initialize_schema and _schema_initialized_dsn != target_dsn:
+        init_postgis_schema(_pool)
+        _schema_initialized_dsn = target_dsn
+
+    return _pool
+
+
+def get_postgis_pool() -> ConnectionPool:
+    """Return the active PostGIS connection pool, initializing lazily if needed."""
+    current_dsn = get_database_url()
+    if _pool is None or _pool_dsn != current_dsn:
+        return init_postgis_pool(dsn=current_dsn, initialize_schema=True)
+    return _pool
+
+
+def close_postgis_pool() -> None:
+    """Close the active psycopg ConnectionPool and reset cached connection state."""
+    global _pool, _pool_dsn, _schema_initialized_dsn
+
+    if _pool is not None:
+        _pool.close()
+
+    _pool = None
+    _pool_dsn = None
+    _schema_initialized_dsn = None
+
+
+def init_postgis_schema(pool: Optional[ConnectionPool] = None) -> None:
+    """Create the PostGIS extension and Locentis spatial/persistence tables and indexes."""
+    target_pool = pool or get_postgis_pool()
+
+    statements = (
+        "CREATE EXTENSION IF NOT EXISTS postgis;",
+        """
+        CREATE TABLE IF NOT EXISTS osm_pois (
+            osm_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            osm_type TEXT NOT NULL,
+            amenity TEXT,
+            shop TEXT,
+            office TEXT,
+            railway TEXT,
+            public_transport TEXT,
+            highway TEXT,
+            leisure TEXT,
+            landuse TEXT,
+            tags_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+            city_slug TEXT NOT NULL,
+            lat DOUBLE PRECISION NOT NULL,
+            lng DOUBLE PRECISION NOT NULL,
+            geom GEOGRAPHY(Point, 4326) NOT NULL,
+            snapshot_source TEXT NOT NULL DEFAULT 'geofabrik-india',
+            ingested_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_osm_pois_geom ON osm_pois USING GIST (geom);",
+        "CREATE INDEX IF NOT EXISTS idx_osm_pois_city_slug ON osm_pois (city_slug);",
+        """
+        CREATE TABLE IF NOT EXISTS spatial_cache (
+            cache_key TEXT PRIMARY KEY,
+            lat_q DOUBLE PRECISION NOT NULL,
+            lng_q DOUBLE PRECISION NOT NULL,
+            radius_m INTEGER NOT NULL,
+            business_category TEXT NOT NULL,
+            payload_json JSONB NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            expires_at TIMESTAMPTZ NOT NULL
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_spatial_cache_expires ON spatial_cache (expires_at);",
+        """
+        CREATE TABLE IF NOT EXISTS saved_sites (
+            id TEXT PRIMARY KEY,
+            label TEXT NOT NULL,
+            city_name TEXT NOT NULL,
+            lat DOUBLE PRECISION NOT NULL,
+            lng DOUBLE PRECISION NOT NULL,
+            radius_m INTEGER NOT NULL,
+            business_category TEXT NOT NULL,
+            viability_score DOUBLE PRECISION NOT NULL,
+            grade TEXT NOT NULL,
+            estimated_rent_mid DOUBLE PRECISION NOT NULL,
+            break_even_orders_day DOUBLE PRECISION NOT NULL,
+            payback_months DOUBLE PRECISION,
+            analysis_json JSONB NOT NULL,
+            economics_json JSONB NOT NULL,
+            notes TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMPTZ NOT NULL
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_saved_sites_created ON saved_sites (created_at DESC);",
+    )
+
+    with target_pool.connection() as conn:
+        with conn.cursor() as cur:
+            for stmt in statements:
+                cur.execute(stmt)
+        conn.commit()
+
+
+def _parse_json_field(raw: Any) -> Any:
+    if isinstance(raw, str):
+        return json.loads(raw)
+    return raw
+
+
+def _format_iso_timestamp(raw: Any) -> str:
+    if isinstance(raw, datetime):
+        dt = raw if raw.tzinfo is not None else raw.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc).isoformat()
+    return str(raw)
+
+
+def _normalize_poi_record(record: Dict[str, Any]) -> Tuple[Any, ...]:
+    raw_tags = _parse_json_field(record.get("tags_json"))
+    tags: Dict[str, Any] = dict(raw_tags) if isinstance(raw_tags, dict) else {}
+
+    col_values: Dict[str, Optional[str]] = {}
+    for col in OSM_TAG_COLUMNS:
+        raw_val = record.get(col)
+        if raw_val is None:
+            raw_val = tags.get(col)
+        col_val = str(raw_val).strip() if isinstance(raw_val, str) and raw_val.strip() else None
+        col_values[col] = col_val
+        if col_val and col not in tags:
+            tags[col] = col_val
+
+    osm_type = str(record.get("osm_type") or "").strip()
+    if not osm_type:
+        for col in OSM_TAG_COLUMNS:
+            if col_values[col]:
+                osm_type = f"{col}:{col_values[col]}"
+                break
+        if not osm_type:
+            osm_type = "poi:unknown"
+
+    raw_name = record.get("name")
+    name = (
+        raw_name.strip()
+        if isinstance(raw_name, str) and raw_name.strip()
+        else resolve_poi_name(tags, osm_type)
+    )
+
+    lat = float(record["lat"])
+    lng = float(record["lng"])
+    city_slug = str(record.get("city_slug") or "india").strip().lower()
+    snapshot_source = str(record.get("snapshot_source") or "geofabrik-india").strip()
+
+    return (
+        str(record["osm_id"]),
+        name,
+        osm_type,
+        col_values["amenity"],
+        col_values["shop"],
+        col_values["office"],
+        col_values["railway"],
+        col_values["public_transport"],
+        col_values["highway"],
+        col_values["leisure"],
+        col_values["landuse"],
+        Jsonb(tags),
+        city_slug,
+        lat,
+        lng,
+        lng,
+        lat,
+        snapshot_source,
+    )
+
+
+def upsert_osm_pois(records: Sequence[Dict[str, Any]]) -> int:
+    """Bulk-upsert normalized OSM POI records into PostgreSQL/PostGIS."""
+    if not records:
+        return 0
+
+    rows = [_normalize_poi_record(rec) for rec in records]
+    sql = """
+        INSERT INTO osm_pois (
+            osm_id,
+            name,
+            osm_type,
+            amenity,
+            shop,
+            office,
+            railway,
+            public_transport,
+            highway,
+            leisure,
+            landuse,
+            tags_json,
+            city_slug,
+            lat,
+            lng,
+            geom,
+            snapshot_source,
+            ingested_at
+        )
+        VALUES (
+            %s, %s, %s,
+            %s, %s, %s, %s, %s, %s, %s, %s,
+            %s, %s, %s, %s,
+            ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography,
+            %s,
+            NOW()
+        )
+        ON CONFLICT (osm_id) DO UPDATE SET
+            name = EXCLUDED.name,
+            osm_type = EXCLUDED.osm_type,
+            amenity = EXCLUDED.amenity,
+            shop = EXCLUDED.shop,
+            office = EXCLUDED.office,
+            railway = EXCLUDED.railway,
+            public_transport = EXCLUDED.public_transport,
+            highway = EXCLUDED.highway,
+            leisure = EXCLUDED.leisure,
+            landuse = EXCLUDED.landuse,
+            tags_json = EXCLUDED.tags_json,
+            city_slug = EXCLUDED.city_slug,
+            lat = EXCLUDED.lat,
+            lng = EXCLUDED.lng,
+            geom = EXCLUDED.geom,
+            snapshot_source = EXCLUDED.snapshot_source,
+            ingested_at = NOW();
+    """
+
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.executemany(sql, rows)
+        conn.commit()
+    return len(rows)
+
+
+def _extract_row_tags(row: Dict[str, Any]) -> Dict[str, Any]:
+    raw_tags = _parse_json_field(row.get("tags_json"))
+    tags: Dict[str, Any] = dict(raw_tags) if isinstance(raw_tags, dict) else {}
+
+    for col in OSM_TAG_COLUMNS:
+        col_val = row.get(col)
+        if isinstance(col_val, str) and col_val.strip() and col not in tags:
+            tags[col] = col_val.strip()
+    return tags
+
+
+def query_postgis_pois(
+    lat: float,
+    lng: float,
+    radius_m: int,
+    business_category: str,
+) -> Optional[Dict[str, List[Dict[str, Any]]]]:
+    """Query ingested osm_pois via PostGIS ST_DWithin and ST_Distance, returning bucketed POIs or None."""
+    if business_category not in CATEGORY_TAG_SPECS:
+        raise ValueError(f"Unsupported business_category: {business_category}")
+
+    sql = """
+        SELECT
+            osm_id,
+            name,
+            osm_type,
+            amenity,
+            shop,
+            office,
+            railway,
+            public_transport,
+            highway,
+            leisure,
+            landuse,
+            tags_json,
+            lat,
+            lng,
+            ST_Distance(
+                geom,
+                ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography
+            ) AS distance_m
+        FROM osm_pois
+        WHERE ST_DWithin(
+            geom,
+            ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography,
+            %s
+        )
+        ORDER BY distance_m ASC, osm_id ASC;
+    """
+    params = (float(lng), float(lat), float(lng), float(lat), float(radius_m))
+
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+
+    if not rows:
+        return None
+
+    buckets: Dict[str, List[Dict[str, Any]]] = {
+        "competitors": [],
+        "demand_anchors": [],
+        "complementary": [],
+    }
+    for row in rows:
+        tags = _extract_row_tags(row)
+        classification = classify_osm_tags(tags, business_category)
+        if classification is None:
+            continue
+
+        bucket, resolved_osm_type = classification
+        raw_name = row.get("name")
+        name = (
+            raw_name.strip()
+            if isinstance(raw_name, str) and raw_name.strip()
+            else resolve_poi_name(tags, resolved_osm_type)
+        )
+        poi_id = str(row["osm_id"])
+        buckets[bucket].append(
+            {
+                "id": poi_id,
+                "name": name,
+                "bucket": bucket,
+                "osm_type": resolved_osm_type,
+                "lat": round(float(row["lat"]), 6),
+                "lng": round(float(row["lng"]), 6),
+                "distance_m": round(float(row["distance_m"]), 1),
+            }
+        )
+
+    for items in buckets.values():
+        items.sort(key=lambda poi: (poi["distance_m"], poi["id"]))
+
+    return buckets
+
+
+def get_ingested_city_stats() -> Dict[str, int]:
+    """Return {city_slug: poi_count} across ingested osm_pois rows."""
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT city_slug, COUNT(*) AS poi_count
+                FROM osm_pois
+                GROUP BY city_slug
+                ORDER BY city_slug ASC;
+                """
+            )
+            rows = cur.fetchall()
+
+    return {str(row["city_slug"]): int(row["poi_count"]) for row in rows}
+
+
+def has_ingested_city(city_slug: str) -> bool:
+    """Return True if at least one ingested POI exists in osm_pois for city_slug."""
+    slug = city_slug.strip().lower()
+    if not slug:
+        return False
+
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT 1 AS present FROM osm_pois WHERE city_slug = %s LIMIT 1;",
+                (slug,),
+            )
+            row = cur.fetchone()
+    return row is not None
+
+
+def get_pg_cached_scan(cache_key: str) -> Optional[Dict[str, Any]]:
+    """Fetch cached POI scan payload from PostgreSQL if present and unexpired."""
+    pool = get_postgis_pool()
+    now = datetime.now(timezone.utc)
+
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT payload_json, expires_at
+                FROM spatial_cache
+                WHERE cache_key = %s;
+                """,
+                (cache_key,),
+            )
+            row = cur.fetchone()
+            if row is None:
+                return None
+
+            expires_at = row["expires_at"]
+            if isinstance(expires_at, datetime):
+                expires_dt = (
+                    expires_at
+                    if expires_at.tzinfo is not None
+                    else expires_at.replace(tzinfo=timezone.utc)
+                )
+            else:
+                expires_dt = datetime.fromisoformat(str(expires_at))
+                if expires_dt.tzinfo is None:
+                    expires_dt = expires_dt.replace(tzinfo=timezone.utc)
+
+            if expires_dt <= now:
+                cur.execute("DELETE FROM spatial_cache WHERE cache_key = %s;", (cache_key,))
+                conn.commit()
+                return None
+
+    parsed = _parse_json_field(row["payload_json"])
+    return parsed if isinstance(parsed, dict) else None
+
+
+def save_pg_cached_scan(
+    cache_key: str,
+    lat: float,
+    lng: float,
+    radius_m: int,
+    business_category: str,
+    payload: Dict[str, Any],
+    ttl_seconds: int,
+) -> None:
+    """Upsert normalized spatial scan payload into PostgreSQL spatial_cache."""
+    pool = get_postgis_pool()
+    now = datetime.now(timezone.utc)
+    expires_at = now + timedelta(seconds=ttl_seconds)
+
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO spatial_cache (
+                    cache_key,
+                    lat_q,
+                    lng_q,
+                    radius_m,
+                    business_category,
+                    payload_json,
+                    created_at,
+                    expires_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (cache_key) DO UPDATE SET
+                    lat_q = EXCLUDED.lat_q,
+                    lng_q = EXCLUDED.lng_q,
+                    radius_m = EXCLUDED.radius_m,
+                    business_category = EXCLUDED.business_category,
+                    payload_json = EXCLUDED.payload_json,
+                    created_at = EXCLUDED.created_at,
+                    expires_at = EXCLUDED.expires_at;
+                """,
+                (
+                    cache_key,
+                    round(lat, 3),
+                    round(lng, 3),
+                    radius_m,
+                    business_category,
+                    Jsonb(payload),
+                    now,
+                    expires_at,
+                ),
+            )
+        conn.commit()
+
+
+def pg_save_site(
+    label: str,
+    site_analysis: SiteAnalyzeResponse,
+    unit_economics: UnitEconomicsResponse,
+    notes: str = "",
+) -> SavedSiteDetail:
+    """Persist a scanned site and its unit economics in PostgreSQL saved_sites."""
+    site_id = str(uuid.uuid4())
+    created_at_dt = datetime.now(timezone.utc)
+    created_at = created_at_dt.isoformat()
+    city_name = (site_analysis.location.city_name or "Indian Market Site").strip()
+    estimated_rent_mid = float(site_analysis.scoring.estimated_rent_inr_sqft.mid)
+    break_even_orders_day = float(unit_economics.break_even_orders_per_day)
+    payback_months = unit_economics.scenarios["base"].payback_months
+
+    analysis_payload = site_analysis.model_dump(mode="json")
+    economics_payload = unit_economics.model_dump(mode="json")
+
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO saved_sites (
+                    id, label, city_name, lat, lng, radius_m, business_category,
+                    viability_score, grade, estimated_rent_mid, break_even_orders_day,
+                    payback_months, analysis_json, economics_json, notes, created_at
+                )
+                VALUES (
+                    %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s
+                );
+                """,
+                (
+                    site_id,
+                    label.strip(),
+                    city_name,
+                    float(site_analysis.location.lat),
+                    float(site_analysis.location.lng),
+                    int(site_analysis.radius_m),
+                    str(site_analysis.business_category),
+                    float(site_analysis.scoring.viability_score),
+                    str(site_analysis.scoring.grade),
+                    estimated_rent_mid,
+                    break_even_orders_day,
+                    payback_months,
+                    Jsonb(analysis_payload),
+                    Jsonb(economics_payload),
+                    notes.strip(),
+                    created_at_dt,
+                ),
+            )
+        conn.commit()
+
+    return SavedSiteDetail(
+        id=site_id,
+        label=label.strip(),
+        city_name=city_name,
+        lat=float(site_analysis.location.lat),
+        lng=float(site_analysis.location.lng),
+        radius_m=int(site_analysis.radius_m),
+        business_category=site_analysis.business_category,
+        viability_score=float(site_analysis.scoring.viability_score),
+        grade=str(site_analysis.scoring.grade),
+        estimated_rent_mid=estimated_rent_mid,
+        break_even_orders_day=break_even_orders_day,
+        payback_months=payback_months,
+        notes=notes.strip(),
+        created_at=created_at,
+        site_analysis=site_analysis,
+        unit_economics=unit_economics,
+    )
+
+
+def pg_list_saved_sites() -> List[SavedSiteSummary]:
+    """Return all saved candidate sites from PostgreSQL ordered newest-first."""
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    id, label, city_name, lat, lng, radius_m, business_category,
+                    viability_score, grade, estimated_rent_mid, break_even_orders_day,
+                    payback_months, notes, created_at
+                FROM saved_sites
+                ORDER BY created_at DESC;
+                """
+            )
+            rows = cur.fetchall()
+
+    return [
+        SavedSiteSummary(
+            id=row["id"],
+            label=row["label"],
+            city_name=row["city_name"],
+            lat=float(row["lat"]),
+            lng=float(row["lng"]),
+            radius_m=int(row["radius_m"]),
+            business_category=row["business_category"],
+            viability_score=float(row["viability_score"]),
+            grade=row["grade"],
+            estimated_rent_mid=float(row["estimated_rent_mid"]),
+            break_even_orders_day=float(row["break_even_orders_day"]),
+            payback_months=row["payback_months"],
+            notes=row["notes"] or "",
+            created_at=_format_iso_timestamp(row["created_at"]),
+        )
+        for row in rows
+    ]
+
+
+def pg_get_saved_sites_by_ids(site_ids: List[str]) -> List[SavedSiteDetail]:
+    """Fetch full saved site details from PostgreSQL matching site_ids in requested order."""
+    if not site_ids:
+        return []
+
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    id, label, city_name, lat, lng, radius_m, business_category,
+                    viability_score, grade, estimated_rent_mid, break_even_orders_day,
+                    payback_months, analysis_json, economics_json, notes, created_at
+                FROM saved_sites
+                WHERE id = ANY(%s);
+                """,
+                (site_ids,),
+            )
+            rows = cur.fetchall()
+
+    by_id: Dict[str, SavedSiteDetail] = {}
+    for row in rows:
+        raw_analysis = _parse_json_field(row["analysis_json"])
+        raw_economics = _parse_json_field(row["economics_json"])
+        by_id[row["id"]] = SavedSiteDetail(
+            id=row["id"],
+            label=row["label"],
+            city_name=row["city_name"],
+            lat=float(row["lat"]),
+            lng=float(row["lng"]),
+            radius_m=int(row["radius_m"]),
+            business_category=row["business_category"],
+            viability_score=float(row["viability_score"]),
+            grade=row["grade"],
+            estimated_rent_mid=float(row["estimated_rent_mid"]),
+            break_even_orders_day=float(row["break_even_orders_day"]),
+            payback_months=row["payback_months"],
+            notes=row["notes"] or "",
+            created_at=_format_iso_timestamp(row["created_at"]),
+            site_analysis=SiteAnalyzeResponse.model_validate(raw_analysis),
+            unit_economics=UnitEconomicsResponse.model_validate(raw_economics),
+        )
+
+    return [by_id[sid] for sid in site_ids if sid in by_id]
+
+
+def pg_delete_saved_site(site_id: str) -> bool:
+    """Delete a shortlisted site from PostgreSQL by ID; return True if deleted."""
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM saved_sites WHERE id = %s;", (site_id,))
+            deleted = (cur.rowcount or 0) > 0
+        conn.commit()
+    return deleted

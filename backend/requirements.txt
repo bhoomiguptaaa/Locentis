@@ -3,4 +3,7 @@ uvicorn[standard]
 httpx
 pydantic
 python-dotenv
+psycopg[binary]
+psycopg-pool
+osmium
 pytest

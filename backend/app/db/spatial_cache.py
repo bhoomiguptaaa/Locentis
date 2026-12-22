@@ -1,9 +1,18 @@
+from __future__ import annotations
+
 import json
 import os
 import sqlite3
 import time
 from pathlib import Path
 from typing import Any, Dict, Optional
+
+from app.db.postgis_store import (
+    get_pg_cached_scan,
+    init_postgis_pool,
+    is_postgis_enabled,
+    save_pg_cached_scan,
+)
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parents[2] / "locentis.db"
 DEFAULT_TTL_SECONDS = 24 * 60 * 60
@@ -18,7 +27,11 @@ def get_db_path() -> Path:
 
 
 def init_db(db_path: Optional[Path] = None) -> None:
-    """Initialize the spatial_cache table and expiry index if not already present."""
+    """Initialize spatial_cache in PostGIS (when enabled) or SQLite fallback."""
+    if db_path is None and is_postgis_enabled():
+        init_postgis_pool()
+        return
+
     target_path = db_path or get_db_path()
     target_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -63,6 +76,9 @@ def get_cached_scan(
     db_path: Optional[Path] = None,
 ) -> Optional[Dict[str, Any]]:
     """Return cached POI payload if present and unexpired; purge expired rows."""
+    if db_path is None and is_postgis_enabled():
+        return get_pg_cached_scan(cache_key)
+
     target_path = db_path or get_db_path()
     init_db(target_path)
 
@@ -107,7 +123,19 @@ def save_cached_scan(
     ttl_seconds: int = DEFAULT_TTL_SECONDS,
     db_path: Optional[Path] = None,
 ) -> None:
-    """Store normalized POI scan payload in SQLite with a 24-hour TTL."""
+    """Store normalized POI scan payload in PostGIS or SQLite with a 24-hour TTL."""
+    if db_path is None and is_postgis_enabled():
+        save_pg_cached_scan(
+            cache_key=cache_key,
+            lat=lat,
+            lng=lng,
+            radius_m=radius_m,
+            business_category=business_category,
+            payload=payload,
+            ttl_seconds=ttl_seconds,
+        )
+        return
+
     target_path = db_path or get_db_path()
     init_db(target_path)
 

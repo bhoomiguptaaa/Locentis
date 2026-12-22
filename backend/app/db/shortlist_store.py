@@ -1,9 +1,19 @@
+from __future__ import annotations
+
 import sqlite3
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 
+from app.db.postgis_store import (
+    init_postgis_pool,
+    is_postgis_enabled,
+    pg_delete_saved_site,
+    pg_get_saved_sites_by_ids,
+    pg_list_saved_sites,
+    pg_save_site,
+)
 from app.db.spatial_cache import get_db_path
 from app.models.schemas import (
     SavedSiteDetail,
@@ -14,7 +24,11 @@ from app.models.schemas import (
 
 
 def init_shortlist_table(db_path: Optional[Path] = None) -> None:
-    """Create the saved_sites shortlist table and recency index if not present."""
+    """Create the saved_sites shortlist table in PostGIS (when enabled) or SQLite."""
+    if db_path is None and is_postgis_enabled():
+        init_postgis_pool()
+        return
+
     target_path = db_path or get_db_path()
     target_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -57,7 +71,15 @@ def save_site(
     notes: str = "",
     db_path: Optional[Path] = None,
 ) -> SavedSiteDetail:
-    """Persist a scanned site and its unit economics to the SQLite shortlist."""
+    """Persist a scanned site and its unit economics to PostGIS or SQLite."""
+    if db_path is None and is_postgis_enabled():
+        return pg_save_site(
+            label=label,
+            site_analysis=site_analysis,
+            unit_economics=unit_economics,
+            notes=notes,
+        )
+
     target_path = db_path or get_db_path()
     init_shortlist_table(target_path)
 
@@ -124,6 +146,9 @@ def save_site(
 
 def list_saved_sites(db_path: Optional[Path] = None) -> List[SavedSiteSummary]:
     """Return all saved candidate sites ordered newest-first."""
+    if db_path is None and is_postgis_enabled():
+        return pg_list_saved_sites()
+
     target_path = db_path or get_db_path()
     init_shortlist_table(target_path)
 
@@ -168,6 +193,9 @@ def get_saved_sites_by_ids(
     """Fetch full saved site details matching site_ids, preserving requested order."""
     if not site_ids:
         return []
+
+    if db_path is None and is_postgis_enabled():
+        return pg_get_saved_sites_by_ids(site_ids)
 
     target_path = db_path or get_db_path()
     init_shortlist_table(target_path)
@@ -215,6 +243,9 @@ def get_saved_sites_by_ids(
 
 def delete_saved_site(site_id: str, db_path: Optional[Path] = None) -> bool:
     """Delete a shortlisted site by UUID; return True if a row was deleted."""
+    if db_path is None and is_postgis_enabled():
+        return pg_delete_saved_site(site_id)
+
     target_path = db_path or get_db_path()
     init_shortlist_table(target_path)
 
