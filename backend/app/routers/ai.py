@@ -1,4 +1,6 @@
-from fastapi import APIRouter
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends
 
 from app.models.schemas import (
     AiChatRequest,
@@ -12,6 +14,7 @@ from app.services.ai_analyst_service import (
     generate_investment_memo,
     get_ai_status,
 )
+from app.services.rate_limiter import require_ai_rate_limit
 
 router = APIRouter()
 
@@ -25,6 +28,7 @@ def ai_status() -> AiStatusResponse:
 @router.post(
     "/api/v1/ai/investment-memo",
     response_model=AiMemoResponse,
+    dependencies=[Depends(require_ai_rate_limit)],
     tags=["AI"],
 )
 async def create_investment_memo(payload: AiMemoRequest) -> AiMemoResponse:
@@ -32,7 +36,12 @@ async def create_investment_memo(payload: AiMemoRequest) -> AiMemoResponse:
     return await generate_investment_memo(payload.site_analysis)
 
 
-@router.post("/api/v1/ai/chat", response_model=AiChatResponse, tags=["AI"])
+@router.post(
+    "/api/v1/ai/chat",
+    response_model=AiChatResponse,
+    dependencies=[Depends(require_ai_rate_limit)],
+    tags=["AI"],
+)
 async def ask_spatial_analyst(payload: AiChatRequest) -> AiChatResponse:
     """Answer site-selection questions grounded in scanned POIs and LVI metrics."""
     return await chat_with_spatial_analyst(

@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Bookmark,
   Check,
+  Clock,
   Cpu,
   GitCompareArrows,
   Loader2,
@@ -222,9 +223,25 @@ export default function ShortlistModal({
           {compareError && (
             <div
               role="alert"
-              className="mb-4 rounded-xl border border-rose-500/35 bg-rose-950/20 p-3 text-xs text-rose-200"
+              className={`mb-4 flex items-center gap-2 rounded-xl border p-3 text-xs ${
+                compareError.code === 'RATE_LIMITED' || compareError.status === 429
+                  ? 'border-amber-500/40 bg-amber-950/25 text-amber-200'
+                  : 'border-rose-500/35 bg-rose-950/20 text-rose-200'
+              }`}
             >
-              {compareError.message || 'Unable to compare selected sites.'}
+              {(compareError.code === 'RATE_LIMITED' ||
+                compareError.status === 429) && (
+                <Clock
+                  className="h-3.5 w-3.5 shrink-0 text-amber-300"
+                  aria-hidden="true"
+                />
+              )}
+              <span>
+                {compareError.code === 'RATE_LIMITED' ||
+                compareError.status === 429
+                  ? `Rate limit reached — retry in ${compareError.retryAfterSeconds || 60}s`
+                  : compareError.message || 'Unable to compare selected sites.'}
+              </span>
             </div>
           )}
 

@@ -1,6 +1,8 @@
+from __future__ import annotations
+
 from typing import Dict, List
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.db.shortlist_store import (
     delete_saved_site,
@@ -21,6 +23,7 @@ from app.services.ai_analyst_service import (
     compute_metric_winners,
 )
 from app.services.economics_service import simulate_unit_economics
+from app.services.rate_limiter import require_ai_rate_limit
 
 router = APIRouter()
 
@@ -87,6 +90,7 @@ def remove_shortlisted_site(site_id: str) -> Dict[str, object]:
 @router.post(
     "/api/v1/shortlist/compare",
     response_model=CompareSitesResponse,
+    dependencies=[Depends(require_ai_rate_limit)],
     tags=["Shortlist"],
 )
 async def compare_shortlisted_sites(

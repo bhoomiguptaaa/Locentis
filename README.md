@@ -29,10 +29,11 @@ flowchart LR
         API --> Shortlist["Shortlist Manager"]
     end
 
-    Spatial -->|"Live OSM query + mirror failover"| Overpass["OpenStreetMap Overpass API"]
-    Spatial <-->|"24h TTL spatial_cache"| SQLite[("SQLite (locentis.db)")]
-    Shortlist <-->|"saved_sites persistence"| SQLite
-    Analyst -->|"Structured JSON / Q&A (fallback if unconfigured)"| Gemini["Google Gemini API"]
+    Spatial -->|"Pilot hub queries (GIST / ST_DWithin)"| PostGIS[("PostgreSQL + PostGIS / SQLite")]
+    Spatial -->|"Fallback outside ingested hubs"| Overpass["OpenStreetMap Overpass API"]
+    Spatial <-->|"24h TTL spatial_cache"| PostGIS
+    Shortlist <-->|"saved_sites persistence"| PostGIS
+    Analyst -->|"Structured JSON / Q&A (rate-limited fallback)"| Gemini["Google Gemini API"]
 ```
 
 ---
@@ -61,18 +62,42 @@ Every scanned pin receives a deterministic **0–100 Viability Score**, executiv
 
 | Method | Endpoint | Purpose |
 | :--- | :--- | :--- |
-| `GET` | `/api/health` | Service health check (`locentis-api`, `region: IN`, version) |
-| `POST` | `/api/v1/spatial/scan` | Fetch and bucket OSM POIs (`competitors`, `demand_anchors`, `complementary`) with 24h SQLite caching |
-| `POST` | `/api/v1/spatial/analyze` | Run POI scan (cached or live Overpass) plus LVI score, sub-scores, risk flags, quadrant gaps, and INR rent estimate |
-| `POST` | `/api/v1/spatial/rescore` | Recompute LVI score instantaneously from supplied POIs or SQLite cache using updated factor weights |
+| `GET` | `/api/health` | Service health check (`locentis-api`, `storage_backend`, `postgis_enabled`, `ingested_cities`) |
+| `GET` | `/api/v1/spatial/coverage` | Pilot city Geofabrik ingestion status, POI counts, and PostGIS readiness |
+| `POST` | `/api/v1/spatial/scan` | Query PostGIS-first POIs (ingested pilot hubs) or cache/Overpass (`competitors`, `demand_anchors`, `complementary`) |
+| `POST` | `/api/v1/spatial/analyze` | Run POI scan plus LVI score, sub-scores, risk flags, quadrant gaps, and INR rent estimate |
+| `POST` | `/api/v1/spatial/rescore` | Recompute LVI score instantaneously from supplied POIs, PostGIS, or cache using updated factor weights |
 | `POST` | `/api/v1/economics/simulate` | Compute monthly lease burden, break-even daily orders, 3 scenarios, rent-to-revenue health, and 12m cash-flow ramp |
-| `GET` | `/api/v1/ai/status` | Report whether `GEMINI_API_KEY` is configured and return the active model identifier |
-| `POST` | `/api/v1/ai/investment-memo` | Generate structured investment memo grounded in scanned POIs and LVI scores (with deterministic fallback) |
-| `POST` | `/api/v1/ai/chat` | Interactive analyst Q&A grounded in the active pin's live POI distances, sub-scores, and rent benchmark |
-| `GET` | `/api/v1/shortlist` | List all shortlisted sites persisted in SQLite (`saved_sites`), ordered newest-first |
+| `GET` | `/api/v1/ai/status` | Report whether `GEMINI_API_KEY` is configured and return the active model identifier (unlimited) |
+| `POST` | `/api/v1/ai/investment-memo` | Generate structured investment memo grounded in scanned POIs and LVI scores (**rate-limited**) |
+| `POST` | `/api/v1/ai/chat` | Interactive analyst Q&A grounded in live POI distances, sub-scores, and rent benchmark (**rate-limited**) |
+| `GET` | `/api/v1/shortlist` | List all shortlisted sites persisted in PostGIS or SQLite (`saved_sites`), ordered newest-first |
 | `POST` | `/api/v1/shortlist` | Save a candidate site (auto-computes default INR unit economics if omitted) |
 | `DELETE` | `/api/v1/shortlist/{site_id}` | Delete a shortlisted site (`404` if not found) |
-| `POST` | `/api/v1/shortlist/compare` | Compare `2–3` shortlisted site IDs across LVI, INR ROI, deterministic metric winners, and AI verdict |
+| `POST` | `/api/v1/shortlist/compare` | Compare `2–3` shortlisted site IDs across LVI, INR ROI, metric winners, and AI verdict (**rate-limited**) |
+
+---
+
+## Geofabrik PostGIS Ingestion & AI Rate Limiting
+
+### Pilot City PostGIS Ingestion (`lucknow` & `jaipur`)
+
+When `DATABASE_URL` points to PostgreSQL + PostGIS, `/api/v1/spatial/scan` and `/api/v1/spatial/analyze` query the `GIST`-indexed `osm_pois` table first (`ST_DWithin` + `ST_Distance`) and return `data_source="postgis-geofabrik"` without calling live Overpass inside ingested pilot cities (**Lucknow** and **Jaipur**):
+
+```bash
+# 1. Seed deterministic curated JSON snapshots into PostGIS (fast local / CI bootstrap)
+cd backend && ../.venv/bin/python -m scripts.ingest_geofabrik --city all --seed-pilot-snapshots
+
+# 2. Download official Geofabrik India .osm.pbf extracts into backend/data/geofabrik/ and ingest
+cd backend && ../.venv/bin/python -m scripts.ingest_geofabrik --city all --download
+
+# 3. Stream an existing local .osm.pbf extract clipped to Lucknow or Jaipur
+cd backend && ../.venv/bin/python -m scripts.ingest_geofabrik --city lucknow --pbf data/geofabrik/central-zone-latest.osm.pbf
+```
+
+### AI Endpoint Rate Limiting
+
+`POST /api/v1/ai/investment-memo`, `POST /api/v1/ai/chat`, and `POST /api/v1/shortlist/compare` enforce an in-memory per-IP sliding-window limit (`X-Forwarded-For` aware), returning `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` on allowed calls and HTTP `429` with `Retry-After` when exceeded. `GET /api/v1/ai/status` and all non-AI routes remain unlimited.
 
 ---
 
@@ -93,9 +118,12 @@ Copy `backend/.env.example` to `backend/.env`:
 
 | Variable | Required | Default | Description |
 | :--- | :--- | :--- | :--- |
+| `DATABASE_URL` | Optional | `""` | PostgreSQL + PostGIS DSN (`postgresql://...`) enabling PostGIS `osm_pois`, cache, and shortlist persistence. Leaves SQLite active when blank. |
 | `GEMINI_API_KEY` | Optional | `""` | Google Gemini API key enabling live LLM investment memos, chat, and site comparisons. Falls back cleanly to `deterministic-spatial-v1` when blank. |
 | `GEMINI_MODEL` | Optional | `gemini-4-hydrogen` | Primary Gemini model (automatically falls back to `gemini-3.5-flash-lite` if unavailable). |
-| `LOCENTIS_DB_PATH` | Optional | `backend/locentis.db` | SQLite file path for `spatial_cache` and `saved_sites` (`/app/data/locentis.db` in Docker). |
+| `AI_RATE_LIMIT_MAX_REQUESTS` | Optional | `12` | Maximum AI/compare requests allowed per IP within `AI_RATE_LIMIT_WINDOW_SECONDS`. |
+| `AI_RATE_LIMIT_WINDOW_SECONDS` | Optional | `60` | Sliding-window duration in seconds for AI rate limiting. |
+| `LOCENTIS_DB_PATH` | Optional | `backend/locentis.db` | SQLite file path for `spatial_cache` and `saved_sites` when `DATABASE_URL` is unset (`/app/data/locentis.db` in Docker). |
 
 ---
 
@@ -126,7 +154,7 @@ Vite serves the app on `http://localhost:5173` and proxies `/api/*` to `http://1
 
 ## Docker Compose Quickstart
 
-Build and start both containers (`frontend` served by Nginx on port `5173`, `backend` served by Uvicorn on port `8000` with persistent SQLite volume `locentis_data`):
+Build and start the full stack (`db` PostgreSQL + PostGIS `16-3.4`, `backend` Uvicorn on port `8000`, and `frontend` Nginx on port `5173`):
 
 ```bash
 # Export optional Mapbox token before building frontend assets
@@ -134,11 +162,14 @@ export VITE_MAPBOX_TOKEN=your_mapbox_token_here
 
 # Start full stack
 docker compose up --build -d
+
+# Seed Lucknow & Jaipur pilot snapshots into the running PostGIS container
+docker compose exec backend python -m scripts.ingest_geofabrik --city all --seed-pilot-snapshots
 ```
 
 - Frontend UI: `http://localhost:5173`
 - Backend Health: `http://localhost:8000/api/health`
-- Stop stack (preserving SQLite volume): `docker compose down`
+- Stop stack (preserving SQLite and PostGIS volumes): `docker compose down`
 
 ---
 
@@ -147,7 +178,7 @@ docker compose up --build -d
 Run the automated backend `pytest` suite, frontend `oxlint` checks, and Vite production build:
 
 ```bash
-# Backend unit & API tests (India geofence, Overpass cache, LVI math, INR ROI, AI analyst, shortlist)
+# Backend unit & API tests (set TEST_DATABASE_URL=postgresql://... to include live PostGIS integration & reproducibility tests)
 backend/.venv/bin/pytest -v backend/tests
 
 # Frontend lint (zero warnings/errors expected)

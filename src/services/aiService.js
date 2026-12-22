@@ -7,6 +7,52 @@
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') || ''
 
+export class AiRateLimitError extends Error {
+  /**
+   * @param {string} message
+   * @param {number} [retryAfterSeconds=60]
+   */
+  constructor(message, retryAfterSeconds = 60) {
+    super(message)
+    this.name = 'AiRateLimitError'
+    this.status = 429
+    this.retryAfterSeconds = retryAfterSeconds
+  }
+}
+
+function parseRetryAfterSeconds(response, detailMessage) {
+  const headerVal = Number.parseInt(response.headers.get('Retry-After') || '', 10)
+  if (Number.isFinite(headerVal) && headerVal > 0) {
+    return headerVal
+  }
+  const match = String(detailMessage || '').match(/(\d+)\s*seconds?/i)
+  if (match) {
+    const parsed = Number.parseInt(match[1], 10)
+    if (Number.isFinite(parsed) && parsed > 0) return parsed
+  }
+  return 60
+}
+
+async function throwIfRateLimited(response) {
+  if (response.status !== 429) return
+
+  let payload = null
+  try {
+    payload = await response.json()
+  } catch {
+    payload = null
+  }
+
+  const detail =
+    typeof payload?.detail === 'string' && payload.detail.trim()
+      ? payload.detail.trim()
+      : payload?.detail?.message || ''
+  const retryAfterSeconds = parseRetryAfterSeconds(response, detail)
+  const message =
+    detail || `Rate limit reached — retry in ${retryAfterSeconds}s.`
+  throw new AiRateLimitError(message, retryAfterSeconds)
+}
+
 const CATEGORY_LABELS = {
   cafe_fnb: 'Cafes & F&B',
   retail: 'Retail',
@@ -54,11 +100,16 @@ export async function generateInvestmentMemo(siteAnalysis, { signal } = {}) {
       signal,
     })
 
+    await throwIfRateLimited(response)
+
     if (response.ok) {
       return await response.json()
     }
   } catch (error) {
     if (error?.name === 'AbortError') return null
+    if (error instanceof AiRateLimitError || error?.status === 429) {
+      throw error
+    }
   }
 
   if (signal?.aborted) return null
@@ -99,11 +150,16 @@ export async function chatWithSpatialAnalyst(
       signal,
     })
 
+    await throwIfRateLimited(response)
+
     if (response.ok) {
       return await response.json()
     }
   } catch (error) {
     if (error?.name === 'AbortError') return null
+    if (error instanceof AiRateLimitError || error?.status === 429) {
+      throw error
+    }
   }
 
   if (signal?.aborted) return null

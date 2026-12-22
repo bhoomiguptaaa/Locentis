@@ -10,13 +10,17 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') || ''
 export class SpatialApiError extends Error {
   /**
    * @param {string} message
-   * @param {{ code?: string, status?: number }} [meta]
+   * @param {{ code?: string, status?: number, retryAfterSeconds?: number | null }} [meta]
    */
-  constructor(message, { code = 'API_ERROR', status = 0 } = {}) {
+  constructor(
+    message,
+    { code = 'API_ERROR', status = 0, retryAfterSeconds = null } = {},
+  ) {
     super(message)
     this.name = 'SpatialApiError'
     this.code = code
     this.status = status
+    this.retryAfterSeconds = retryAfterSeconds
   }
 }
 
@@ -42,6 +46,9 @@ function extractFastApiErrorMessage(detail, fallbackMessage) {
 }
 
 function classifyErrorCode(status, message, detail) {
+  if (status === 429) {
+    return 'RATE_LIMITED'
+  }
   if (status === 422) {
     return /india|geofence/i.test(message) ? 'GEOFENCE_ERROR' : 'VALIDATION_ERROR'
   }
@@ -52,6 +59,19 @@ function classifyErrorCode(status, message, detail) {
     return 'NOT_CACHED'
   }
   return 'API_ERROR'
+}
+
+function parseRetryAfter(response, message) {
+  const headerVal = Number.parseInt(response.headers.get('Retry-After') || '', 10)
+  if (Number.isFinite(headerVal) && headerVal > 0) {
+    return headerVal
+  }
+  const match = String(message || '').match(/(\d+)\s*seconds?/i)
+  if (match) {
+    const parsed = Number.parseInt(match[1], 10)
+    if (Number.isFinite(parsed) && parsed > 0) return parsed
+  }
+  return 60
 }
 
 async function requestJson(path, { method = 'GET', body, signal } = {}) {
@@ -93,13 +113,21 @@ async function requestJson(path, { method = 'GET', body, signal } = {}) {
     }
 
     const fallback =
-      response.status === 503
-        ? 'OpenStreetMap Overpass mirrors timed out. Please retry shortly.'
-        : `Spatial API request failed (${response.status}).`
+      response.status === 429
+        ? 'AI comparison rate limit reached. Please wait before retrying.'
+        : response.status === 503
+          ? 'OpenStreetMap Overpass mirrors timed out. Please retry shortly.'
+          : `Spatial API request failed (${response.status}).`
 
     const message = extractFastApiErrorMessage(data?.detail, fallback)
     const code = classifyErrorCode(response.status, message, data?.detail)
-    throw new SpatialApiError(message, { code, status: response.status })
+    const retryAfterSeconds =
+      response.status === 429 ? parseRetryAfter(response, message) : null
+    throw new SpatialApiError(message, {
+      code,
+      status: response.status,
+      retryAfterSeconds,
+    })
   }
 
   return data
