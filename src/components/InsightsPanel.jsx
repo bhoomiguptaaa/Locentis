@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   BarChart3,
+  Calculator,
   Check,
-  Compass,
   Download,
   Footprints,
+  Gauge,
   LineChart,
   MapPin,
   ShieldAlert,
@@ -15,22 +16,36 @@ import {
 import { exportCityReport } from '../utils/exportReport.js'
 import AiInsights from './AiInsights.jsx'
 import MarketCharts from './MarketCharts.jsx'
+import SiteScorePanel from './SiteScorePanel.jsx'
+import UnitEconomicsPanel from './UnitEconomicsPanel.jsx'
 
 const TABS = [
-  { id: 'insights', label: 'AI Insights', icon: Sparkles },
+  { id: 'site-score', label: 'Site Score', icon: Gauge },
+  { id: 'roi-lease', label: 'ROI & Lease', icon: Calculator },
   { id: 'charts', label: 'Market Charts', icon: BarChart3 },
+  { id: 'insights', label: 'AI Insights', icon: Sparkles },
 ]
 
 /**
  * Right-hand executive insights sidebar displaying City Overview KPI cards,
- * executive report export, AI Insights, and interactive Market Charts tabs.
+ * executive report export, live Site Score, Market Charts, and AI Insights tabs.
  *
  * @param {object} props
- * @param {'insights' | 'charts'} props.activeTab - Currently active sidebar tab id.
- * @param {(tabId: 'insights' | 'charts') => void} props.onTabChange - Switches active tab.
- * @param {object | null} props.cityData - Resolved city intelligence object from dataService.
- * @param {object | null} [props.focusedHotspot=null] - Currently focused hotspot synced with map.
- * @param {(hotspot: object | null) => void} [props.onSelectHotspot] - Selects/clears hotspot focus.
+ * @param {'site-score' | 'charts' | 'insights'} props.activeTab
+ * @param {(tabId: 'site-score' | 'charts' | 'insights') => void} props.onTabChange
+ * @param {object | null} props.cityData
+ * @param {object | null} [props.focusedHotspot=null]
+ * @param {(hotspot: object | null) => void} [props.onSelectHotspot]
+ * @param {object | null} props.siteAnalysis
+ * @param {boolean} props.isAnalyzingSite
+ * @param {Error | null} props.siteAnalysisError
+ * @param {string} props.scanCategory
+ * @param {number} props.scanRadius
+ * @param {object} props.scoringWeights
+ * @param {(weights: object) => void} props.onWeightsChange
+ * @param {() => void} props.onResetWeights
+ * @param {() => void} props.onRetryScan
+ * @param {{ lat: number, lng: number } | null} props.targetCoords
  */
 export default function InsightsPanel({
   activeTab,
@@ -38,6 +53,21 @@ export default function InsightsPanel({
   cityData,
   focusedHotspot = null,
   onSelectHotspot,
+  siteAnalysis,
+  isAnalyzingSite,
+  siteAnalysisError,
+  scanCategory,
+  scanRadius,
+  scoringWeights,
+  onWeightsChange,
+  onResetWeights,
+  onRetryScan,
+  targetCoords,
+  onSaveToShortlist,
+  isSavingShortlist = false,
+  isSiteShortlisted = false,
+  shortlistError = null,
+  onEconomicsSimulated,
 }) {
   const [latestBriefState, setLatestBriefState] = useState(null)
   const [downloadedCityId, setDownloadedCityId] = useState(null)
@@ -51,9 +81,10 @@ export default function InsightsPanel({
     }
   }, [])
 
-  const isInsightsTab = activeTab === 'insights'
   const latestBrief =
-    latestBriefState?.cityId === cityData?.id ? latestBriefState.brief : null
+    cityData && latestBriefState && latestBriefState.cityId === cityData.id
+      ? latestBriefState.brief
+      : null
   const isDownloaded = Boolean(cityData && downloadedCityId === cityData.id)
 
   const handleExportReport = () => {
@@ -145,12 +176,18 @@ export default function InsightsPanel({
                 >
                   {isDownloaded ? (
                     <>
-                      <Check className="h-3 w-3 text-emerald-400" aria-hidden="true" />
+                      <Check
+                        className="h-3 w-3 text-emerald-400"
+                        aria-hidden="true"
+                      />
                       <span>Downloaded</span>
                     </>
                   ) : (
                     <>
-                      <Download className="h-3 w-3 text-teal-400" aria-hidden="true" />
+                      <Download
+                        className="h-3 w-3 text-teal-400"
+                        aria-hidden="true"
+                      />
                       <span>Export Report</span>
                     </>
                   )}
@@ -181,7 +218,9 @@ export default function InsightsPanel({
                     <KpiIcon className="h-3.5 w-3.5" aria-hidden="true" />
                   </span>
                 </div>
-                <p className={`mt-1.5 text-base font-semibold tracking-tight ${accent}`}>
+                <p
+                  className={`mt-1.5 text-base font-semibold tracking-tight ${accent}`}
+                >
                   {value}
                 </p>
               </div>
@@ -190,11 +229,11 @@ export default function InsightsPanel({
         </div>
       )}
 
-      {/* Tab navigation */}
+      {/* 4-Tab navigation */}
       <div
         role="tablist"
         aria-label="Insights view selector"
-        className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-800 bg-slate-950/80 p-1"
+        className="grid grid-cols-2 gap-1 rounded-xl border border-slate-800 bg-slate-950/80 p-1 xl:grid-cols-4"
       >
         {TABS.map(({ id, label, icon: Icon }) => {
           const isActive = activeTab === id
@@ -207,14 +246,14 @@ export default function InsightsPanel({
               aria-selected={isActive}
               aria-controls={`panel-${id}`}
               onClick={() => onTabChange(id)}
-              className={`flex cursor-pointer items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition focus:ring-2 focus:ring-emerald-500/40 focus:outline-none ${
+              className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium transition focus:ring-2 focus:ring-emerald-500/40 focus:outline-none ${
                 isActive
                   ? 'bg-gradient-to-r from-emerald-500/20 to-teal-500/15 text-emerald-300 shadow-sm ring-1 ring-emerald-500/30'
                   : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
               }`}
             >
-              <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{label}</span>
+              <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">{label}</span>
             </button>
           )
         })}
@@ -227,59 +266,80 @@ export default function InsightsPanel({
         aria-labelledby={`tab-${activeTab}`}
         className="mt-4 flex flex-1 flex-col gap-4"
       >
-        {isInsightsTab ? (
-          cityData ? (
-            <AiInsights
-              key={cityData.id}
+        {activeTab === 'site-score' && (
+          <SiteScorePanel
+            siteAnalysis={siteAnalysis}
+            isAnalyzing={isAnalyzingSite}
+            analysisError={siteAnalysisError}
+            scanCategory={scanCategory}
+            scanRadius={scanRadius}
+            scoringWeights={scoringWeights}
+            onWeightsChange={onWeightsChange}
+            onResetWeights={onResetWeights}
+            onRetryScan={onRetryScan}
+            targetCoords={targetCoords}
+            onSaveToShortlist={onSaveToShortlist}
+            isSavingShortlist={isSavingShortlist}
+            isSiteShortlisted={isSiteShortlisted}
+            shortlistError={shortlistError}
+          />
+        )}
+
+        {activeTab === 'roi-lease' && (
+          <UnitEconomicsPanel
+            key={
+              siteAnalysis
+                ? `${siteAnalysis.location.lat}:${siteAnalysis.location.lng}:${siteAnalysis.business_category}:${siteAnalysis.radius_m}`
+                : 'no-econ-site'
+            }
+            siteAnalysis={siteAnalysis}
+            isAnalyzingSite={isAnalyzingSite}
+            onSimulationUpdated={onEconomicsSimulated}
+          />
+        )}
+
+        {activeTab === 'charts' &&
+          (cityData ? (
+            <MarketCharts
               cityData={cityData}
               focusedHotspot={focusedHotspot}
               onSelectHotspot={onSelectHotspot}
-              onBriefLoaded={(brief) =>
-                setLatestBriefState({ cityId: cityData.id, brief })
-              }
             />
           ) : (
             <EmptyStateCard
-              icon={Sparkles}
-              title="Search a city to unlock AI Insights"
-              description="Enter any Indian city or click a Quick Hub above to load location KPIs and tailored recommendations from your Business Consultant Agent."
+              icon={LineChart}
+              title="Search a city to view Market Charts"
+              description="Search any Indian city or pick a Quick Hub above to visualize sector demand shares, category saturation, and growth curves."
               highlights={[
                 {
-                  icon: Compass,
-                  label: 'Neighborhood Fit',
-                  detail: 'Foot traffic, zoning & customer alignment',
+                  icon: BarChart3,
+                  label: 'Category Saturation',
+                  detail: 'Competitor count vs. neighborhood demand',
                 },
                 {
                   icon: TrendingUp,
-                  label: 'Opportunity Score',
-                  detail: 'AI-weighted expansion potential rating',
+                  label: 'Demand Velocity',
+                  detail: 'Projected growth & seasonal traffic curves',
                 },
               ]}
             />
-          )
-        ) : cityData ? (
-          <MarketCharts
-            cityData={cityData}
-            focusedHotspot={focusedHotspot}
-            onSelectHotspot={onSelectHotspot}
-          />
-        ) : (
-          <EmptyStateCard
-            icon={LineChart}
-            title="Search a city to view Market Charts"
-            description="Search any Indian city or pick a Quick Hub above to visualize sector demand shares, category saturation, and growth curves."
-            highlights={[
-              {
-                icon: BarChart3,
-                label: 'Category Saturation',
-                detail: 'Competitor count vs. neighborhood demand',
-              },
-              {
-                icon: TrendingUp,
-                label: 'Demand Velocity',
-                detail: 'Projected growth & seasonal traffic curves',
-              },
-            ]}
+          ))}
+
+        {activeTab === 'insights' && (
+          <AiInsights
+            key={
+              siteAnalysis
+                ? `${siteAnalysis.location.lat}:${siteAnalysis.location.lng}:${siteAnalysis.radius_m}:${siteAnalysis.business_category}`
+                : 'no-site-scan'
+            }
+            siteAnalysis={siteAnalysis}
+            isAnalyzingSite={isAnalyzingSite}
+            onBriefLoaded={(brief) =>
+              setLatestBriefState({
+                cityId: cityData?.id || 'pin-scan',
+                brief,
+              })
+            }
           />
         )}
       </div>
@@ -287,9 +347,6 @@ export default function InsightsPanel({
   )
 }
 
-/**
- * Reusable empty-state card displayed before a city is selected.
- */
 function EmptyStateCard({ icon: Icon, title, description, highlights }) {
   return (
     <div className="flex flex-1 flex-col justify-between rounded-xl border border-dashed border-slate-800 bg-slate-950/60 p-5">
