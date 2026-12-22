@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
+  Compass,
   Cpu,
   ListChecks,
   Loader2,
@@ -9,50 +10,50 @@ import {
   MessageSquare,
   RefreshCw,
   SendHorizontal,
+  ShieldCheck,
   Sparkles,
-  X,
+  Target,
 } from 'lucide-react'
 import {
-  askBusinessConsultant,
-  generateCityBrief,
-  hasAiApiKey,
+  chatWithSpatialAnalyst,
+  fetchAiStatus,
+  generateInvestmentMemo,
 } from '../services/aiService.js'
 
-const BUSINESS_SECTORS = [
-  'All Sectors',
-  'Cafes & F&B',
-  'Retail',
-  'Tech & SaaS',
-  'Health & Wellness',
-]
+const CATEGORY_LABELS = {
+  cafe_fnb: 'Cafes & F&B',
+  retail: 'Retail',
+  tech_coworking: 'Tech & Coworking',
+  health_wellness: 'Health & Wellness',
+  quick_commerce: 'Quick Commerce',
+}
 
 const STARTER_CHIPS = [
-  'Best neighborhood to launch?',
-  'How tough is competition?',
-  'Rent & growth outlook',
+  'Which nearby competitors pose the biggest threat?',
+  'Why is the recommended quadrant strongest?',
+  'Is the estimated rent justified by footfall?',
 ]
 
 /**
- * Interactive AI Business Consultant UI displaying sector-tailored opportunity
- * briefs and a grounded consultant Q&A chat inside the 35% sidebar.
+ * Grounded AI Spatial Analyst UI consuming FastAPI /api/v1/ai/investment-memo
+ * and /api/v1/ai/chat powered by real OpenStreetMap POIs and LVI scoring.
  *
- * Mounts keyed by cityData.id in InsightsPanel so chat state resets cleanly on city changes.
+ * Mounts keyed by target scan coordinates + category + radius in InsightsPanel
+ * so analyst conversation resets cleanly on each new scanned site.
  *
  * @param {object} props
- * @param {object} props.cityData - Resolved city intelligence profile.
- * @param {object | null} [props.focusedHotspot=null] - Currently selected map/chart hotspot.
- * @param {(hotspot: object | null) => void} [props.onSelectHotspot] - Updates/clears hotspot focus.
- * @param {(brief: object) => void} [props.onBriefLoaded] - Notifies parent when brief completes.
+ * @param {object | null} props.siteAnalysis - Live spatial analysis payload from FastAPI.
+ * @param {boolean} [props.isAnalyzingSite=false] - True while spatial scan is running.
+ * @param {(memo: object) => void} [props.onBriefLoaded] - Notifies InsightsPanel for report export.
  */
 export default function AiInsights({
-  cityData,
-  focusedHotspot = null,
-  onSelectHotspot,
+  siteAnalysis,
+  isAnalyzingSite = false,
   onBriefLoaded,
 }) {
-  const [businessType, setBusinessType] = useState('All Sectors')
   const [regenerateNonce, setRegenerateNonce] = useState(0)
-  const [briefResult, setBriefResult] = useState(null)
+  const [memoResult, setMemoResult] = useState(null)
+  const [aiStatus, setAiStatus] = useState(null)
 
   const [chatMessages, setChatMessages] = useState([])
   const [chatInput, setChatInput] = useState('')
@@ -67,13 +68,27 @@ export default function AiInsights({
     onBriefLoadedRef.current = onBriefLoaded
   }, [onBriefLoaded])
 
-  const requestKey = `${cityData.id}|${businessType}|${focusedHotspot?.name || ''}|${regenerateNonce}`
-  const isLoadingBrief = briefResult?.requestKey !== requestKey
-  const brief = isLoadingBrief ? null : briefResult.data
+  const requestKey = siteAnalysis
+    ? `${siteAnalysis.location.lat}|${siteAnalysis.location.lng}|${siteAnalysis.radius_m}|${siteAnalysis.business_category}|${siteAnalysis.scoring.viability_score}|${regenerateNonce}`
+    : ''
 
-  // Abort any pending chat request on unmount.
+  const isLoadingMemo =
+    Boolean(siteAnalysis) && memoResult?.requestKey !== requestKey
+  const memo = isLoadingMemo ? null : memoResult?.data || null
+
+  // Abort any in-flight chat request on unmount and check /api/v1/ai/status.
   useEffect(() => {
+    const statusController = new AbortController()
+    fetchAiStatus({ signal: statusController.signal })
+      .then((status) => {
+        if (!statusController.signal.aborted && status) {
+          setAiStatus(status)
+        }
+      })
+      .catch(() => {})
+
     return () => {
+      statusController.abort()
       if (chatAbortRef.current) {
         chatAbortRef.current.abort()
         chatAbortRef.current = null
@@ -81,33 +96,59 @@ export default function AiInsights({
     }
   }, [])
 
-  // Auto-scroll chat log to newest message without shifting outer page scroll.
+  // Auto-scroll chat log to newest message.
   useEffect(() => {
     const container = chatContainerRef.current
     if (!container) return
     container.scrollTop = container.scrollHeight
   }, [chatMessages, isAskingChat])
 
-  // Fetch / synthesize AI Opportunity Brief when city, sector, hotspot, or regenerate changes.
+  // Fetch grounded Investment-Grade Site Memo whenever scanned siteAnalysis updates.
   useEffect(() => {
+    if (!siteAnalysis) return undefined
+
     const controller = new AbortController()
 
-    generateCityBrief(cityData, businessType, focusedHotspot, {
-      signal: controller.signal,
-    }).then((data) => {
-      if (controller.signal.aborted || !data) return
-      setBriefResult({ requestKey, data })
-      onBriefLoadedRef.current?.(data)
-    })
+    generateInvestmentMemo(siteAnalysis, { signal: controller.signal }).then(
+      (data) => {
+        if (controller.signal.aborted || !data) return
+        setMemoResult({ requestKey, data })
+        onBriefLoadedRef.current?.(data)
+      },
+    )
 
     return () => {
       controller.abort()
     }
-  }, [cityData, businessType, focusedHotspot, requestKey])
+  }, [siteAnalysis, requestKey])
+
+  if (!siteAnalysis) {
+    return (
+      <div className="flex flex-1 flex-col justify-center rounded-xl border border-dashed border-slate-800 bg-slate-950/60 p-5 text-center">
+        <div className="mx-auto mb-3.5 flex h-11 w-11 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
+          {isAnalyzingSite ? (
+            <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+          ) : (
+            <Sparkles className="h-5 w-5" aria-hidden="true" />
+          )}
+        </div>
+        <h3 className="text-base font-semibold text-slate-100">
+          {isAnalyzingSite
+            ? 'Scanning Live POIs for AI Analyst...'
+            : 'Scan a Site for Grounded AI Insights'}
+        </h3>
+        <p className="mt-2 text-xs leading-relaxed text-slate-400 sm:text-sm">
+          {isAnalyzingSite
+            ? 'Fetching nearby OpenStreetMap competitors, transit anchors, and LVI scores to generate your investment-grade site memo.'
+            : 'Pick an Indian Quick Hub or click anywhere on the map to scan real OpenStreetMap POIs and generate a site-specific memo.'}
+        </p>
+      </div>
+    )
+  }
 
   const sendQuestion = async (rawQuestion) => {
     const trimmed = rawQuestion.trim()
-    if (!trimmed || isAskingChat || !cityData) return
+    if (!trimmed || isAskingChat || !siteAnalysis) return
 
     chatRequestIdRef.current += 1
     const requestId = chatRequestIdRef.current
@@ -129,12 +170,12 @@ export default function AiInsights({
     setIsAskingChat(true)
 
     try {
-      const response = await askBusinessConsultant(cityData, trimmed, {
-        businessType,
-        focusedHotspot,
-        history: chatMessages,
-        signal: controller.signal,
-      })
+      const response = await chatWithSpatialAnalyst(
+        siteAnalysis,
+        trimmed,
+        chatMessages,
+        { signal: controller.signal },
+      )
 
       if (
         controller.signal.aborted ||
@@ -150,7 +191,9 @@ export default function AiInsights({
           id: `assistant-${requestId}-${Date.now()}`,
           role: 'assistant',
           content: response.reply,
+          citations: response.citations || [],
           source: response.source,
+          model: response.model,
         },
       ])
     } finally {
@@ -166,82 +209,65 @@ export default function AiInsights({
     sendQuestion(chatInput)
   }
 
-  const isLiveAiMode = brief ? brief.source === 'live-ai' : hasAiApiKey()
+  const isLiveGemini = memo
+    ? memo.source === 'live-gemini'
+    : Boolean(aiStatus?.configured)
+  const activeModelLabel = memo?.model || aiStatus?.model || 'deterministic-spatial-v1'
+  const categoryLabel =
+    CATEGORY_LABELS[siteAnalysis.business_category] ||
+    siteAnalysis.business_category
+  const { location, scoring, radius_m: radiusM } = siteAnalysis
 
   return (
     <div className="flex flex-col gap-3.5">
-      {/* Header & Context Bar */}
-      <div className="space-y-2.5 rounded-xl border border-slate-800/90 bg-slate-950/75 p-3">
+      {/* Status & Active Pin Context Header */}
+      <div className="space-y-2.5 rounded-xl border border-slate-800/90 bg-slate-950/80 p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span
             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
-              isLiveAiMode
+              isLiveGemini
                 ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
                 : 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300'
             }`}
           >
-            {isLiveAiMode ? (
+            {isLiveGemini ? (
               <>
                 <Sparkles className="h-3 w-3" aria-hidden="true" />
-                <span>Live AI Connected</span>
+                <span>Live Gemini AI • {activeModelLabel}</span>
               </>
             ) : (
               <>
                 <Cpu className="h-3 w-3" aria-hidden="true" />
-                <span>Smart Analytics Mode</span>
+                <span>Deterministic Analyst</span>
               </>
             )}
           </span>
 
-          {focusedHotspot && (
-            <div className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-teal-500/35 bg-teal-500/10 px-2.5 py-0.5 text-[11px] font-medium text-teal-200">
-              <MapPin
-                className="h-3 w-3 shrink-0 text-teal-400"
-                aria-hidden="true"
-              />
-              <span className="truncate">Focus: {focusedHotspot.name}</span>
-              <button
-                type="button"
-                onClick={() => onSelectHotspot?.(null)}
-                aria-label="Clear focused hotspot"
-                className="ml-0.5 cursor-pointer rounded-full p-0.5 text-teal-300 transition hover:bg-teal-500/20 hover:text-white"
-              >
-                <X className="h-3 w-3" aria-hidden="true" />
-              </button>
-            </div>
-          )}
+          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">
+            <Target className="h-3 w-3" aria-hidden="true" />
+            LVI {scoring.viability_score.toFixed(1)} ({scoring.grade})
+          </span>
         </div>
 
-        {/* Business Sector Selector Pills */}
-        <div
-          role="group"
-          aria-label="Business sector selector"
-          className="flex flex-wrap gap-1.5"
-        >
-          {BUSINESS_SECTORS.map((sector) => {
-            const isActive = businessType === sector
-            return (
-              <button
-                key={sector}
-                type="button"
-                onClick={() => setBusinessType(sector)}
-                aria-pressed={isActive}
-                className={`cursor-pointer rounded-lg border px-2.5 py-1 text-[11px] font-medium transition focus:ring-2 focus:ring-emerald-500/40 focus:outline-none ${
-                  isActive
-                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
-                    : 'border-slate-800 bg-slate-900/75 text-slate-400 hover:border-slate-700 hover:text-slate-200'
-                }`}
-              >
-                {sector}
-              </button>
-            )
-          })}
+        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+          <span className="inline-flex items-center gap-1 font-mono text-slate-300">
+            <MapPin className="h-3 w-3 text-teal-400" aria-hidden="true" />
+            {location.lat.toFixed(4)}°, {location.lng.toFixed(4)}°
+          </span>
+          <span aria-hidden="true" className="text-slate-700">
+            •
+          </span>
+          <span>{categoryLabel}</span>
+          <span aria-hidden="true" className="text-slate-700">
+            •
+          </span>
+          <span>{radiusM}m</span>
         </div>
       </div>
 
-      {/* AI Opportunity Brief */}
-      {isLoadingBrief || !brief ? (
-        <BriefSkeleton />
+      {/* Investment-Grade Site Memo */}
+      {isLoadingMemo || !memo ? (
+        <MemoSkeleton />
       ) : (
         <div className="space-y-3">
           {/* Executive Verdict */}
@@ -260,8 +286,7 @@ export default function AiInsights({
               <button
                 type="button"
                 onClick={() => setRegenerateNonce((count) => count + 1)}
-                aria-label="Regenerate AI brief"
-                title="Regenerate AI brief"
+                aria-label="Regenerate investment memo"
                 className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/80 px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-slate-700 hover:text-emerald-300 focus:ring-2 focus:ring-emerald-500/40 focus:outline-none"
               >
                 <RefreshCw className="h-3 w-3" aria-hidden="true" />
@@ -269,12 +294,23 @@ export default function AiInsights({
               </button>
             </div>
 
-            <p className="text-xs leading-relaxed text-slate-300">
-              {brief.verdict}
+            <p className="text-xs leading-relaxed text-slate-200">
+              {memo.executive_verdict}
             </p>
           </section>
 
-          {/* Strengths & Key Risks */}
+          {/* Micro-Location Thesis */}
+          <section className="rounded-xl border border-teal-500/20 bg-teal-950/15 p-3.5">
+            <h4 className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-teal-300">
+              <Compass className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Micro-Location Thesis</span>
+            </h4>
+            <p className="text-xs leading-relaxed text-slate-300">
+              {memo.micro_location_thesis}
+            </p>
+          </section>
+
+          {/* Strengths & Risks */}
           <div className="grid grid-cols-1 gap-2.5">
             <section className="rounded-xl border border-emerald-500/20 bg-emerald-950/15 p-3.5">
               <h4 className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
@@ -282,7 +318,7 @@ export default function AiInsights({
                 <span>Key Strengths</span>
               </h4>
               <ul className="space-y-1.5">
-                {brief.strengths.map((point) => (
+                {memo.strengths.map((point) => (
                   <li
                     key={point}
                     className="flex items-start gap-2 text-xs leading-relaxed text-slate-300"
@@ -303,7 +339,7 @@ export default function AiInsights({
                 <span>Key Risks</span>
               </h4>
               <ul className="space-y-1.5">
-                {brief.risks.map((point) => (
+                {memo.risks.map((point) => (
                   <li
                     key={point}
                     className="flex items-start gap-2 text-xs leading-relaxed text-slate-300"
@@ -319,57 +355,102 @@ export default function AiInsights({
             </section>
           </div>
 
-          {/* Recommended Ventures */}
+          {/* Mitigation Strategies */}
+          <section className="rounded-xl border border-slate-800/90 bg-slate-950/75 p-3.5">
+            <h4 className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-cyan-300">
+              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Mitigation Strategies</span>
+            </h4>
+            <ul className="space-y-1.5">
+              {memo.mitigation_strategies.map((item) => (
+                <li
+                  key={item}
+                  className="flex items-start gap-2 text-xs leading-relaxed text-slate-300"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-400"
+                  />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          {/* Recommended Concepts */}
           <section className="rounded-xl border border-slate-800/90 bg-slate-950/75 p-3.5">
             <h4 className="mb-2.5 text-xs font-semibold text-slate-100">
-              Recommended Ventures
+              Recommended Concepts
             </h4>
             <div className="space-y-2">
-              {brief.recommendedVentures.map((venture) => (
+              {memo.recommended_concepts.map((concept) => (
                 <div
-                  key={venture.title}
+                  key={concept.title}
                   className="rounded-lg border border-slate-800/80 bg-slate-900/70 p-2.5"
                 >
-                  <p className="text-xs font-semibold text-emerald-300">
-                    {venture.title}
-                  </p>
-                  <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">
-                    {venture.fitReason}
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <p className="text-xs font-semibold text-emerald-300">
+                      {concept.title}
+                    </p>
+                    <span className="rounded bg-slate-950/80 px-1.5 py-0.5 text-[10px] text-teal-300">
+                      {concept.target_audience}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                    {concept.positioning_why}
                   </p>
                 </div>
               ))}
             </div>
           </section>
 
-          {/* 3-Step Entry Plan */}
+          {/* 90-Day Launch Roadmap */}
           <section className="rounded-xl border border-slate-800/90 bg-slate-950/75 p-3.5">
             <h4 className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold text-slate-100">
               <ListChecks
                 className="h-3.5 w-3.5 text-teal-400"
                 aria-hidden="true"
               />
-              <span>3-Step Entry Plan</span>
+              <span>90-Day Launch Roadmap</span>
             </h4>
-            <ol className="space-y-2">
-              {brief.actionPlan.map((step, index) => (
-                <li
-                  key={step}
-                  className="flex items-start gap-2.5 text-xs leading-relaxed text-slate-300"
+            <div className="space-y-2">
+              {memo.launch_roadmap_90d.map((block) => (
+                <div
+                  key={block.phase}
+                  className="rounded-lg border border-slate-800/80 bg-slate-900/60 p-2.5"
                 >
-                  <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-teal-500/40 bg-teal-500/15 font-mono text-[10px] font-bold text-teal-300">
-                    {index + 1}
-                  </span>
-                  <span>{step}</span>
-                </li>
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <p className="text-xs font-semibold text-teal-300">
+                      {block.phase}
+                    </p>
+                    <span className="text-[10px] text-slate-400">
+                      {block.focus}
+                    </span>
+                  </div>
+                  <ul className="mt-1.5 space-y-1">
+                    {block.actions.map((action) => (
+                      <li
+                        key={action}
+                        className="flex items-start gap-2 text-[11px] leading-relaxed text-slate-300"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-emerald-400"
+                        />
+                        <span>{action}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               ))}
-            </ol>
+            </div>
           </section>
         </div>
       )}
 
-      {/* Interactive Consultant Chat */}
+      {/* Interactive Analyst Chat */}
       <section
-        aria-label="Ask Locentis Agent"
+        aria-label="Ask Locentis Analyst"
         className="rounded-xl border border-slate-800/90 bg-slate-950/80 p-3.5"
       >
         <div className="mb-2.5 flex items-center justify-between gap-2">
@@ -379,10 +460,10 @@ export default function AiInsights({
               aria-hidden="true"
             />
             <h4 className="text-xs font-semibold text-slate-100">
-              Ask Locentis Agent
+              Ask Locentis Analyst
             </h4>
           </div>
-          <span className="text-[10px] text-slate-500">{businessType}</span>
+          <span className="text-[10px] text-slate-500">{categoryLabel}</span>
         </div>
 
         {/* Starter chips */}
@@ -393,7 +474,7 @@ export default function AiInsights({
               type="button"
               disabled={isAskingChat}
               onClick={() => sendQuestion(chip)}
-              className="cursor-pointer rounded-full border border-slate-800 bg-slate-900/85 px-2.5 py-1 text-[11px] text-slate-300 transition hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-200 disabled:cursor-not-allowed disabled:opacity-50"
+              className="cursor-pointer rounded-full border border-slate-800 bg-slate-900/85 px-2.5 py-1 text-left text-[11px] text-slate-300 transition hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-200 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {chip}
             </button>
@@ -404,7 +485,7 @@ export default function AiInsights({
         {(chatMessages.length > 0 || isAskingChat) && (
           <div
             ref={chatContainerRef}
-            className="mb-3 max-h-60 space-y-2 overflow-y-auto rounded-lg border border-slate-800/70 bg-slate-900/50 p-2.5"
+            className="mb-3 max-h-64 space-y-2 overflow-y-auto rounded-lg border border-slate-800/70 bg-slate-900/50 p-2.5"
           >
             {chatMessages.map((msg) => (
               <div
@@ -414,13 +495,25 @@ export default function AiInsights({
                 }`}
               >
                 <div
-                  className={`max-w-[88%] rounded-xl px-3 py-2 text-xs leading-relaxed ${
+                  className={`max-w-[90%] rounded-xl px-3 py-2 text-xs leading-relaxed ${
                     msg.role === 'user'
                       ? 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-100'
                       : 'border border-slate-800 bg-slate-950/90 text-slate-200'
                   }`}
                 >
                   <p>{msg.content}</p>
+                  {msg.citations?.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1 border-t border-slate-800/80 pt-1.5">
+                      {msg.citations.map((cite) => (
+                        <span
+                          key={cite}
+                          className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-teal-300"
+                        >
+                          {cite}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             ))}
@@ -432,7 +525,7 @@ export default function AiInsights({
                     className="h-3.5 w-3.5 animate-spin text-emerald-400"
                     aria-hidden="true"
                   />
-                  <span>Analyzing {cityData.name} metrics...</span>
+                  <span>Evaluating scanned POIs &amp; LVI scores...</span>
                 </div>
               </div>
             )}
@@ -445,8 +538,8 @@ export default function AiInsights({
             type="text"
             value={chatInput}
             onChange={(event) => setChatInput(event.target.value)}
-            placeholder={`Ask about ${cityData.name}...`}
-            aria-label="Ask Locentis Agent a question"
+            placeholder="Ask about competitors, quadrants, or rent..."
+            aria-label="Ask Locentis Analyst a question"
             className="min-w-0 flex-1 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-2 text-xs text-slate-100 placeholder-slate-500 transition focus:border-emerald-500/70 focus:ring-2 focus:ring-emerald-500/20 focus:outline-none"
           />
           <button
@@ -463,14 +556,14 @@ export default function AiInsights({
   )
 }
 
-function BriefSkeleton() {
+function MemoSkeleton() {
   return (
     <div
-      aria-label="Loading AI opportunity brief"
+      aria-label="Generating grounded investment memo"
       className="animate-pulse space-y-3"
     >
       <div className="rounded-xl border border-slate-800/90 bg-slate-950/75 p-3.5">
-        <div className="mb-2.5 h-3 w-32 rounded bg-slate-800" />
+        <div className="mb-2.5 h-3 w-36 rounded bg-slate-800" />
         <div className="space-y-1.5">
           <div className="h-2.5 w-full rounded bg-slate-800/90" />
           <div className="h-2.5 w-5/6 rounded bg-slate-800/90" />
@@ -478,7 +571,7 @@ function BriefSkeleton() {
       </div>
 
       <div className="rounded-xl border border-slate-800/90 bg-slate-950/75 p-3.5">
-        <div className="mb-2.5 h-3 w-28 rounded bg-slate-800" />
+        <div className="mb-2.5 h-3 w-32 rounded bg-slate-800" />
         <div className="space-y-2">
           <div className="h-2.5 w-11/12 rounded bg-slate-800/90" />
           <div className="h-2.5 w-4/5 rounded bg-slate-800/90" />
@@ -486,10 +579,10 @@ function BriefSkeleton() {
       </div>
 
       <div className="rounded-xl border border-slate-800/90 bg-slate-950/75 p-3.5">
-        <div className="mb-2.5 h-3 w-36 rounded bg-slate-800" />
+        <div className="mb-2.5 h-3 w-40 rounded bg-slate-800" />
         <div className="space-y-2">
-          <div className="h-10 w-full rounded-lg bg-slate-900" />
-          <div className="h-10 w-full rounded-lg bg-slate-900" />
+          <div className="h-12 w-full rounded-lg bg-slate-900" />
+          <div className="h-12 w-full rounded-lg bg-slate-900" />
         </div>
       </div>
     </div>

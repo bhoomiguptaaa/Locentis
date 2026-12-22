@@ -19,6 +19,9 @@ BusinessCategory = Literal[
 POIBucket = Literal["competitors", "demand_anchors", "complementary"]
 CompassQuadrant = Literal["NE", "NW", "SE", "SW"]
 ConfidenceLevel = Literal["high", "medium", "low"]
+AiSource = Literal["live-gemini", "deterministic-analyst"]
+RentHealth = Literal["healthy", "tight", "high_risk"]
+FinancialVerdict = Literal["VIABLE", "MARGINAL", "HIGH_RENT_RISK"]
 
 
 class SiteScanRequest(BaseModel):
@@ -213,3 +216,227 @@ class HealthResponse(BaseModel):
     service: str
     region: str
     version: str
+
+
+class AiStatusResponse(BaseModel):
+    """AI configuration state without exposing API secrets."""
+
+    configured: bool
+    model: str
+
+
+class RecommendedConcept(BaseModel):
+    """Grounded business concept tailored to the scanned Indian site."""
+
+    title: str
+    target_audience: str
+    positioning_why: str
+
+
+class RoadmapPhase(BaseModel):
+    """30-day execution block within the 90-day launch roadmap."""
+
+    phase: str
+    focus: str
+    actions: List[str]
+
+
+class AiMemoRequest(BaseModel):
+    """Request payload for generating an investment-grade site memo."""
+
+    site_analysis: SiteAnalyzeResponse
+
+
+class AiMemoResponse(BaseModel):
+    """Structured investment-grade site memo grounded in live POIs and LVI scores."""
+
+    executive_verdict: str
+    micro_location_thesis: str
+    strengths: List[str]
+    risks: List[str]
+    mitigation_strategies: List[str]
+    recommended_concepts: List[RecommendedConcept]
+    launch_roadmap_90d: List[RoadmapPhase]
+    source: AiSource
+    model: str
+
+
+class AiChatMessage(BaseModel):
+    """Single message turn in the Locentis spatial analyst conversation."""
+
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1)
+
+
+class AiChatRequest(BaseModel):
+    """Request payload for grounded analyst Q&A on a scanned site."""
+
+    site_analysis: SiteAnalyzeResponse
+    question: str = Field(..., min_length=1)
+    history: List[AiChatMessage] = Field(default_factory=list)
+
+
+class AiChatResponse(BaseModel):
+    """Grounded analyst chat reply with cited POIs or metrics."""
+
+    reply: str
+    citations: List[str]
+    source: AiSource
+    model: str
+
+
+class UnitEconomicsRequest(BaseModel):
+    """Request payload for simulating Indian store unit economics and payback ROI."""
+
+    business_category: BusinessCategory
+    rent_per_sqft_inr: float = Field(..., gt=0, le=5000)
+    area_sqft: Optional[int] = Field(default=None, ge=100, le=20000)
+    avg_ticket_inr: Optional[float] = Field(default=None, gt=0, le=100000)
+    gross_margin_pct: Optional[float] = Field(default=None, gt=0, le=99)
+    monthly_fixed_opex_inr: Optional[float] = Field(default=None, ge=0, le=50000000)
+    setup_capex_inr: Optional[float] = Field(default=None, ge=0, le=200000000)
+    viability_score: float = Field(default=65.0, ge=0.0, le=100.0)
+    demand_pull: float = Field(default=65.0, ge=0.0, le=100.0)
+    competitive_headroom: float = Field(default=65.0, ge=0.0, le=100.0)
+
+
+class UnitEconomicsInputs(BaseModel):
+    """Resolved input assumptions used for the unit-economics simulation."""
+
+    business_category: BusinessCategory
+    rent_per_sqft_inr: float
+    area_sqft: int
+    avg_ticket_inr: float
+    gross_margin_pct: float
+    monthly_fixed_opex_inr: float
+    setup_capex_inr: float
+    viability_score: float
+    demand_pull: float
+    competitive_headroom: float
+
+
+class ScenarioProjection(BaseModel):
+    """Projected monthly financials and payback metrics for one demand scenario."""
+
+    name: Literal["conservative", "base", "optimistic"]
+    projected_daily_orders: float
+    monthly_revenue_inr: float
+    monthly_gross_profit_inr: float
+    monthly_net_profit_inr: float
+    rent_to_revenue_pct: float
+    rent_health: RentHealth
+    payback_months: Optional[float] = None
+
+
+class CashflowPoint(BaseModel):
+    """Single monthly point along the 12-month Base cumulative cash-flow curve."""
+
+    month: int
+    label: str
+    monthly_net_inr: float
+    cumulative_net_inr: float
+
+
+class UnitEconomicsResponse(BaseModel):
+    """Complete unit-economics, break-even, scenario stress-test, and cashflow payload."""
+
+    inputs: UnitEconomicsInputs
+    monthly_rent_inr: float
+    total_monthly_fixed_cost_inr: float
+    contribution_margin_per_order_inr: float
+    break_even_orders_per_day: float
+    break_even_monthly_revenue_inr: float
+    scenarios: Dict[Literal["conservative", "base", "optimistic"], ScenarioProjection]
+    cashflow_12m: List[CashflowPoint]
+    financial_verdict: FinancialVerdict
+    verdict_reason: str
+
+
+class SaveSiteRequest(BaseModel):
+    """Request payload to persist a scanned Indian site into the SQLite shortlist."""
+
+    label: str = Field(..., min_length=1, max_length=120)
+    notes: str = Field(default="", max_length=500)
+    site_analysis: SiteAnalyzeResponse
+    unit_economics: Optional[UnitEconomicsResponse] = None
+
+
+class SavedSiteSummary(BaseModel):
+    """Lightweight summary row for saved shortlisted sites."""
+
+    id: str
+    label: str
+    city_name: str
+    lat: float
+    lng: float
+    radius_m: int
+    business_category: BusinessCategory
+    viability_score: float
+    grade: str
+    estimated_rent_mid: float
+    break_even_orders_day: float
+    payback_months: Optional[float] = None
+    notes: str = ""
+    created_at: str
+
+
+class SavedSiteDetail(SavedSiteSummary):
+    """Full persisted site payload including spatial POIs, scoring, and unit economics."""
+
+    site_analysis: SiteAnalyzeResponse
+    unit_economics: UnitEconomicsResponse
+
+
+class CompareSitesRequest(BaseModel):
+    """Request payload selecting 2 to 3 unique shortlisted sites for comparison."""
+
+    site_ids: List[str] = Field(..., min_length=2, max_length=3)
+
+    @model_validator(mode="after")
+    def validate_unique_site_ids(self) -> "CompareSitesRequest":
+        cleaned = [sid.strip() for sid in self.site_ids if sid.strip()]
+        if len(cleaned) != len(self.site_ids):
+            raise ValueError("All site_ids must be non-empty strings.")
+        if len(set(cleaned)) != len(cleaned):
+            raise ValueError("site_ids must be unique for comparison.")
+        self.site_ids = cleaned
+        return self
+
+
+class MetricWinners(BaseModel):
+    """Deterministic winning site IDs across key spatial and financial dimensions."""
+
+    highest_viability_id: str
+    strongest_demand_id: str
+    lowest_competition_pressure_id: str
+    lowest_rent_id: str
+    fastest_payback_id: Optional[str] = None
+
+
+class SiteTradeoff(BaseModel):
+    """Per-site strategic positioning and primary risk summary."""
+
+    site_id: str
+    label: str
+    best_for: str
+    key_risk: str
+
+
+class AiComparisonVerdict(BaseModel):
+    """Comparative executive recommendation across 2-3 shortlisted sites."""
+
+    recommended_site_id: str
+    headline: str
+    comparison_summary: str
+    site_tradeoffs: List[SiteTradeoff]
+    decision_criteria: List[str]
+    source: AiSource
+    model: str
+
+
+class CompareSitesResponse(BaseModel):
+    """Full comparison payload returned by POST /api/v1/shortlist/compare."""
+
+    sites: List[SavedSiteDetail]
+    metric_winners: MetricWinners
+    ai_verdict: AiComparisonVerdict

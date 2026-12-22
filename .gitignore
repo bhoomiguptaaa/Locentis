@@ -10,7 +10,11 @@ lerna-debug.log*
 # Environment variables
 .env
 .env.*
+**/.env
+**/.env.*
+backend/.env
 !.env.example
+!backend/.env.example
 
 # Backend & Python
 backend/.venv/
