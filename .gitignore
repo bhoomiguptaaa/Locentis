@@ -19,6 +19,7 @@ backend/.env
 # Backend & Python
 backend/.venv/
 backend/locentis.db*
+backend/data/geofabrik/
 __pycache__/
 *.py[cod]
 .pytest_cache/

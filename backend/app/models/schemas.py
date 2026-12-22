@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import math
 from typing import Dict, List, Literal, Optional
 
@@ -216,6 +218,28 @@ class HealthResponse(BaseModel):
     service: str
     region: str
     version: str
+    storage_backend: Literal["postgis", "sqlite"]
+    postgis_enabled: bool
+    ingested_cities: Dict[str, int] = Field(default_factory=dict)
+
+
+class PilotCityCoverage(BaseModel):
+    """Ingestion readiness summary for a pilot Indian hub."""
+
+    slug: str
+    name: str
+    state: str
+    ingested_poi_count: int
+    geofabrik_url: str
+    ready: bool
+
+
+class SpatialCoverageResponse(BaseModel):
+    """Active storage backend and pilot city POI ingestion diagnostics."""
+
+    storage_backend: Literal["postgis", "sqlite"]
+    postgis_enabled: bool
+    pilot_cities: List[PilotCityCoverage]
 
 
 class AiStatusResponse(BaseModel):

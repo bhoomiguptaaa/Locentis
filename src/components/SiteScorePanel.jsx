@@ -139,8 +139,15 @@ export default function SiteScorePanel({
     )
   }
 
-  const { scoring, counts, cache_hit: cacheHit, location, radius_m: radiusM } =
-    siteAnalysis
+  const {
+    scoring,
+    counts,
+    cache_hit: cacheHit,
+    data_source: dataSource,
+    location,
+    radius_m: radiusM,
+  } = siteAnalysis
+  const isPostgisGeofabrik = dataSource === 'postgis-geofabrik'
   const breakdown = scoring.factor_breakdown
   const subScores = breakdown.sub_scores
   const contributions = breakdown.contributions
@@ -229,12 +236,19 @@ export default function SiteScorePanel({
           <div className="flex flex-col items-end gap-1.5">
             <span
               className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
-                cacheHit
-                  ? 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300'
-                  : 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                isPostgisGeofabrik
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                  : cacheHit
+                    ? 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300'
+                    : 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
               }`}
             >
-              {cacheHit ? (
+              {isPostgisGeofabrik ? (
+                <>
+                  <Database className="h-3 w-3" aria-hidden="true" />
+                  <span>PostGIS • Geofabrik</span>
+                </>
+              ) : cacheHit ? (
                 <>
                   <Database className="h-3 w-3" aria-hidden="true" />
                   <span>SQLite Cache</span>

@@ -1191,14 +1191,28 @@ function ScanStatusPill({
   }
 
   if (siteAnalysis) {
+    const isPostgis = siteAnalysis.data_source === 'postgis-geofabrik'
+    const isCacheHit = siteAnalysis.cache_hit
+    const dotCls = isPostgis
+      ? 'bg-emerald-400'
+      : isCacheHit
+        ? 'bg-cyan-400'
+        : 'bg-emerald-400'
+    const label = isPostgis
+      ? 'PostGIS • Geofabrik'
+      : isCacheHit
+        ? 'SQLite Cache Hit'
+        : 'Live OSM'
+    const borderCls = isPostgis
+      ? 'border-emerald-500/40 bg-slate-950/90 text-emerald-300'
+      : 'border-slate-700/80 bg-slate-950/85 text-slate-200'
+
     return (
-      <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-slate-700/80 bg-slate-950/85 px-3 py-1.5 text-xs font-medium text-slate-200 shadow-lg backdrop-blur-md">
-        <span
-          className={`h-2 w-2 rounded-full ${
-            siteAnalysis.cache_hit ? 'bg-cyan-400' : 'bg-emerald-400'
-          }`}
-        />
-        <span>{siteAnalysis.cache_hit ? 'SQLite Cache Hit' : 'Live OSM'}</span>
+      <div
+        className={`pointer-events-auto inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium shadow-lg backdrop-blur-md ${borderCls}`}
+      >
+        <span className={`h-2 w-2 rounded-full ${dotCls}`} />
+        <span>{label}</span>
       </div>
     )
   }

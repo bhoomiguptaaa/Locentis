@@ -1,12 +1,182 @@
 /**
  * Locentis Curated Indian City Intelligence Dataset
  *
- * Business location intelligence profiles for six major Indian business hubs:
- * Bengaluru, Mumbai, New Delhi, Hyderabad, Pune, and Jaipur.
+ * Business location intelligence profiles for Indian pilot and metro hubs:
+ * Lucknow, Jaipur, Bengaluru, Mumbai, New Delhi, Hyderabad, and Pune.
  * Coordinates follow Mapbox [longitude, latitude] ordering.
  */
 
 export const CITIES_DATA = [
+  {
+    id: 'lucknow',
+    name: 'Lucknow',
+    country: 'India',
+    coordinates: [80.9462, 26.8467],
+    zoom: 12,
+    opportunityScore: 84,
+    summary:
+      'Expanding Lucknow Metro corridors, growing Gomti Nagar IT campuses, and affordable leases create high-upside consumer expansion across central and eastern micro-markets.',
+    metrics: {
+      marketGrowth: '+14.7%',
+      footTrafficIndex: 82,
+      competitionLevel: 'Moderate',
+      avgCommercialRent: '₹62/sq.ft/mo',
+      startupDensity: 'Growing',
+    },
+    businessCategories: [
+      { name: 'Cafes & F&B', share: 29, growth: 18.2 },
+      { name: 'Retail', share: 25, growth: 14.1 },
+      { name: 'Tech & Coworking', share: 15, growth: 17.6 },
+      { name: 'Health & Wellness', share: 16, growth: 16.9 },
+      { name: 'Quick Commerce', share: 15, growth: 23.4 },
+    ],
+    monthlyTrend: [
+      { month: 'Jul', demandIndex: 75, newBusinesses: 68 },
+      { month: 'Aug', demandIndex: 77, newBusinesses: 74 },
+      { month: 'Sep', demandIndex: 80, newBusinesses: 81 },
+      { month: 'Oct', demandIndex: 84, newBusinesses: 92 },
+      { month: 'Nov', demandIndex: 87, newBusinesses: 99 },
+      { month: 'Dec', demandIndex: 90, newBusinesses: 106 },
+    ],
+    hotspots: [
+      {
+        name: 'Hazratganj',
+        coordinates: [80.9462, 26.8467],
+        category: 'Retail',
+        opportunityScore: 90,
+        highlight: 'Premier heritage high street anchored by metro transit and flagship retail.',
+      },
+      {
+        name: 'Gomti Nagar Vibhuti Khand',
+        coordinates: [81.0024, 26.8689],
+        category: 'Cafes & F&B',
+        opportunityScore: 89,
+        highlight: 'Dense IT towers, Wave Mall, and specialty coffee destination catchment.',
+      },
+      {
+        name: 'Aliganj Sector H',
+        coordinates: [80.9445, 26.8895],
+        category: 'Health & Wellness',
+        opportunityScore: 84,
+        highlight: 'Student and established residential corridor with resilient daily walk-ins.',
+      },
+      {
+        name: 'Indira Nagar Munshipulia',
+        coordinates: [80.996, 26.8865],
+        category: 'Quick Commerce',
+        opportunityScore: 83,
+        highlight: 'Metro-linked family housing belt suited for 15-minute fulfillment hubs.',
+      },
+      {
+        name: 'Phoenix Palassio Belt',
+        coordinates: [81.011, 26.8095],
+        category: 'Tech & Coworking',
+        opportunityScore: 81,
+        highlight: 'Fast-appreciating Amar Shaheed Path commercial and mall growth zone.',
+      },
+    ],
+    aiBaseline: {
+      strengths: [
+        'Low commercial lease baseline (₹62/sq.ft/mo average) supports rapid capex payback.',
+        'Lucknow Metro North-South spine connects Charbagh, Hazratganj, and Indira Nagar.',
+        'Strong dining and retail headroom outside saturated Gomti Nagar blocks.',
+      ],
+      risks: [
+        'Parking bottlenecks around older Hazratganj lanes during peak evening hours.',
+        'Lower daytime corporate density outside Vibhuti Khand requires evening appeal.',
+      ],
+      recommendedBusinesses: [
+        'All-Day Courtyard Cafe & Bakery',
+        'Managed Office & Upskilling Hub',
+        'Neighborhood Diagnostics & Wellness Clinic',
+      ],
+    },
+  },
+  {
+    id: 'jaipur',
+    name: 'Jaipur',
+    country: 'India',
+    coordinates: [75.7873, 26.9124],
+    zoom: 12,
+    opportunityScore: 83,
+    summary:
+      'Expanding tier-two affluence, heritage tourism spend, and affordable high-street leases create strong first-mover upside across modern retail and F&B.',
+    metrics: {
+      marketGrowth: '+15.2%',
+      footTrafficIndex: 81,
+      competitionLevel: 'Moderate',
+      avgCommercialRent: '₹65/sq.ft/mo',
+      startupDensity: 'Growing',
+    },
+    businessCategories: [
+      { name: 'Cafes & F&B', share: 28, growth: 18.9 },
+      { name: 'Retail', share: 27, growth: 15.4 },
+      { name: 'Tech & Coworking', share: 14, growth: 16.8 },
+      { name: 'Health & Wellness', share: 16, growth: 17.5 },
+      { name: 'Quick Commerce', share: 15, growth: 22.6 },
+    ],
+    monthlyTrend: [
+      { month: 'Jul', demandIndex: 74, newBusinesses: 76 },
+      { month: 'Aug', demandIndex: 76, newBusinesses: 81 },
+      { month: 'Sep', demandIndex: 79, newBusinesses: 88 },
+      { month: 'Oct', demandIndex: 85, newBusinesses: 99 },
+      { month: 'Nov', demandIndex: 89, newBusinesses: 108 },
+      { month: 'Dec', demandIndex: 91, newBusinesses: 116 },
+    ],
+    hotspots: [
+      {
+        name: 'C-Scheme & Ashok Marg',
+        coordinates: [75.8023, 26.9056],
+        category: 'Cafes & F&B',
+        opportunityScore: 89,
+        highlight: 'Jaipur’s premier upscale dining, specialty coffee, and designer retail hub.',
+      },
+      {
+        name: 'Malviya Nagar & WTP Belt',
+        coordinates: [75.8143, 26.8549],
+        category: 'Retail',
+        opportunityScore: 87,
+        highlight: 'High mall and institutional footfall suited for D2C and lifestyle brands.',
+      },
+      {
+        name: 'Vaishali Nagar',
+        coordinates: [75.7435, 26.9114],
+        category: 'Health & Wellness',
+        opportunityScore: 85,
+        highlight: 'Affluent family residential hub with rising demand for fitness and clinics.',
+      },
+      {
+        name: 'MI Road & Panch Batti',
+        coordinates: [75.813, 26.9154],
+        category: 'Quick Commerce',
+        opportunityScore: 82,
+        highlight: 'Central heritage commercial spine capturing tourist and local trade.',
+      },
+      {
+        name: 'Mansarovar & Sitapura Link',
+        coordinates: [75.7647, 26.8682],
+        category: 'Tech & Coworking',
+        opportunityScore: 80,
+        highlight: 'Emerging startup and educational corridor with competitive lease rates.',
+      },
+    ],
+    aiBaseline: {
+      strengths: [
+        'Low commercial rents (₹65/sq.ft/mo average) enable fast breakeven on modern formats.',
+        'Strong Q4–Q1 domestic and international tourism boost in central Jaipur.',
+        'Underserved modern specialty F&B and wellness categories compared with metros.',
+      ],
+      risks: [
+        'Summer heat (April–June) reduces daytime street walk-ins, favoring evening formats.',
+        'Lower average ticket sizes outside C-Scheme and Malviya Nagar require volume focus.',
+      ],
+      recommendedBusinesses: [
+        'Heritage-Modern Courtyard Cafe & Roastery',
+        'D2C Craft, Apparel & Lifestyle Flagship',
+        'Family Wellness & Preventative Diagnostics Hub',
+      ],
+    },
+  },
   {
     id: 'bengaluru',
     name: 'Bengaluru',
@@ -429,91 +599,6 @@ export const CITIES_DATA = [
         'All-Day Work-Friendly Bakery & Coffee Bar',
         'Boutique Strength & Mobility Studio',
         'Flexible SaaS Team Coworking Floor',
-      ],
-    },
-  },
-  {
-    id: 'jaipur',
-    name: 'Jaipur',
-    country: 'India',
-    coordinates: [75.7873, 26.9124],
-    zoom: 12,
-    opportunityScore: 83,
-    summary:
-      'Expanding tier-two affluence, heritage tourism spend, and affordable high-street leases create strong first-mover upside across modern retail and F&B.',
-    metrics: {
-      marketGrowth: '+15.2%',
-      footTrafficIndex: 81,
-      competitionLevel: 'Moderate',
-      avgCommercialRent: '₹65/sq.ft/mo',
-      startupDensity: 'Growing',
-    },
-    businessCategories: [
-      { name: 'Cafes & F&B', share: 28, growth: 18.9 },
-      { name: 'Retail', share: 27, growth: 15.4 },
-      { name: 'Tech & Coworking', share: 14, growth: 16.8 },
-      { name: 'Health & Wellness', share: 16, growth: 17.5 },
-      { name: 'Quick Commerce', share: 15, growth: 22.6 },
-    ],
-    monthlyTrend: [
-      { month: 'Jul', demandIndex: 74, newBusinesses: 76 },
-      { month: 'Aug', demandIndex: 76, newBusinesses: 81 },
-      { month: 'Sep', demandIndex: 79, newBusinesses: 88 },
-      { month: 'Oct', demandIndex: 85, newBusinesses: 99 },
-      { month: 'Nov', demandIndex: 89, newBusinesses: 108 },
-      { month: 'Dec', demandIndex: 91, newBusinesses: 116 },
-    ],
-    hotspots: [
-      {
-        name: 'C-Scheme & Ashok Marg',
-        coordinates: [75.8023, 26.9056],
-        category: 'Cafes & F&B',
-        opportunityScore: 89,
-        highlight: 'Jaipur’s premier upscale dining, specialty coffee, and designer retail hub.',
-      },
-      {
-        name: 'Malviya Nagar & WTP Belt',
-        coordinates: [75.8143, 26.8549],
-        category: 'Retail',
-        opportunityScore: 87,
-        highlight: 'High mall and institutional footfall suited for D2C and lifestyle brands.',
-      },
-      {
-        name: 'Vaishali Nagar',
-        coordinates: [75.7435, 26.9114],
-        category: 'Health & Wellness',
-        opportunityScore: 85,
-        highlight: 'Affluent family residential hub with rising demand for fitness and clinics.',
-      },
-      {
-        name: 'MI Road & Panch Batti',
-        coordinates: [75.813, 26.9154],
-        category: 'Quick Commerce',
-        opportunityScore: 82,
-        highlight: 'Central heritage commercial spine capturing tourist and local trade.',
-      },
-      {
-        name: 'Mansarovar & Sitapura Link',
-        coordinates: [75.7647, 26.8682],
-        category: 'Tech & Coworking',
-        opportunityScore: 80,
-        highlight: 'Emerging startup and educational corridor with competitive lease rates.',
-      },
-    ],
-    aiBaseline: {
-      strengths: [
-        'Low commercial rents (₹65/sq.ft/mo average) enable fast breakeven on modern formats.',
-        'Strong Q4–Q1 domestic and international tourism boost in central Jaipur.',
-        'Underserved modern specialty F&B and wellness categories compared with metros.',
-      ],
-      risks: [
-        'Summer heat (April–June) reduces daytime street walk-ins, favoring evening formats.',
-        'Lower average ticket sizes outside C-Scheme and Malviya Nagar require volume focus.',
-      ],
-      recommendedBusinesses: [
-        'Heritage-Modern Courtyard Cafe & Roastery',
-        'D2C Craft, Apparel & Lifestyle Flagship',
-        'Family Wellness & Preventative Diagnostics Hub',
       ],
     },
   },

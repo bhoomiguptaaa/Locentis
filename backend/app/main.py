@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -5,6 +7,11 @@ from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.db.postgis_store import (
+    close_postgis_pool,
+    init_postgis_pool,
+    is_postgis_enabled,
+)
 from app.db.shortlist_store import init_shortlist_table
 from app.db.spatial_cache import init_db
 from app.routers.ai import router as ai_router
@@ -18,10 +25,16 @@ load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Ensure SQLite spatial cache and shortlist tables exist on startup."""
-    init_db()
-    init_shortlist_table()
-    yield
+    """Initialize PostGIS or SQLite tables on startup and cleanly close pools."""
+    if is_postgis_enabled():
+        init_postgis_pool()
+    else:
+        init_db()
+        init_shortlist_table()
+    try:
+        yield
+    finally:
+        close_postgis_pool()
 
 
 app = FastAPI(

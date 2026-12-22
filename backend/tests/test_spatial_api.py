@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import sys
 from pathlib import Path
 
@@ -18,6 +20,7 @@ from app.services import overpass_service  # noqa: E402
 def isolated_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Provide a FastAPI TestClient wired to an isolated temporary SQLite database."""
     test_db = tmp_path / "test_locentis.db"
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("LOCENTIS_DB_PATH", str(test_db))
     with TestClient(app) as client:
         yield client
@@ -31,6 +34,9 @@ def test_health_endpoint_returns_ok(isolated_client: TestClient):
         "service": "locentis-api",
         "region": "IN",
         "version": "1.0.0",
+        "storage_backend": "sqlite",
+        "postgis_enabled": False,
+        "ingested_cities": {},
     }
 
 

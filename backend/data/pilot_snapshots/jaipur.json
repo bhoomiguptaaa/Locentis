@@ -1,0 +1,322 @@
+[
+  {
+    "osm_id": "snapshot/jaipur/node/201",
+    "name": "Civil Lines Metro Station",
+    "city_slug": "jaipur",
+    "lat": 26.9096,
+    "lng": 75.7813,
+    "tags": { "name": "Civil Lines Metro Station", "railway": "station", "public_transport": "station" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/202",
+    "name": "Sindhi Camp Metro Station",
+    "city_slug": "jaipur",
+    "lat": 26.9225,
+    "lng": 75.7995,
+    "tags": { "name": "Sindhi Camp Metro Station", "railway": "station" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/203",
+    "name": "Curious Life Coffee Roasters",
+    "city_slug": "jaipur",
+    "lat": 26.9078,
+    "lng": 75.7991,
+    "tags": { "name": "Curious Life Coffee Roasters", "amenity": "cafe" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/204",
+    "name": "Tapri Central C-Scheme",
+    "city_slug": "jaipur",
+    "lat": 26.9029,
+    "lng": 75.8045,
+    "tags": { "name": "Tapri Central C-Scheme", "amenity": "cafe" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/205",
+    "name": "Anokhi Cafe & Organic Kitchen",
+    "city_slug": "jaipur",
+    "lat": 26.9064,
+    "lng": 75.8012,
+    "tags": { "name": "Anokhi Cafe & Organic Kitchen", "amenity": "cafe" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/206",
+    "name": "On The House Bistro",
+    "city_slug": "jaipur",
+    "lat": 26.9041,
+    "lng": 75.7978,
+    "tags": { "name": "On The House Bistro", "amenity": "restaurant" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/207",
+    "name": "Dzurt Patisserie C-Scheme",
+    "city_slug": "jaipur",
+    "lat": 26.9087,
+    "lng": 75.7966,
+    "tags": { "name": "Dzurt Patisserie C-Scheme", "amenity": "bakery" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/208",
+    "name": "Anokhi Heritage Boutique",
+    "city_slug": "jaipur",
+    "lat": 26.9062,
+    "lng": 75.8015,
+    "tags": { "name": "Anokhi Heritage Boutique", "shop": "boutique" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/209",
+    "name": "Rasa Prints Ashok Marg",
+    "city_slug": "jaipur",
+    "lat": 26.9094,
+    "lng": 75.8042,
+    "tags": { "name": "Rasa Prints Ashok Marg", "shop": "clothes" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/210",
+    "name": "Crossword Bookstore Ahinsa Circle",
+    "city_slug": "jaipur",
+    "lat": 26.9118,
+    "lng": 75.7998,
+    "tags": { "name": "Crossword Bookstore Ahinsa Circle", "shop": "books" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/211",
+    "name": "Central Park Jaipur",
+    "city_slug": "jaipur",
+    "lat": 26.902,
+    "lng": 75.809,
+    "tags": { "name": "Central Park Jaipur", "leisure": "park" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/212",
+    "name": "SMS Medical College & Hospital",
+    "city_slug": "jaipur",
+    "lat": 26.8993,
+    "lng": 75.8152,
+    "tags": { "name": "SMS Medical College & Hospital", "amenity": "hospital" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/213",
+    "name": "C-Scheme Coworking Hub",
+    "city_slug": "jaipur",
+    "lat": 26.9102,
+    "lng": 75.795,
+    "tags": { "name": "C-Scheme Coworking Hub", "office": "coworking" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/214",
+    "name": "Rajasthan IT Services Centre",
+    "city_slug": "jaipur",
+    "lat": 26.9136,
+    "lng": 75.7905,
+    "tags": { "name": "Rajasthan IT Services Centre", "office": "it" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/215",
+    "name": "MGF Metropolitan Mall",
+    "city_slug": "jaipur",
+    "lat": 26.9023,
+    "lng": 75.7924,
+    "tags": { "name": "MGF Metropolitan Mall", "shop": "mall" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/216",
+    "name": "Panch Batti Commercial Row",
+    "city_slug": "jaipur",
+    "lat": 26.9154,
+    "lng": 75.813,
+    "tags": { "name": "Panch Batti Commercial Row", "landuse": "commercial" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/217",
+    "name": "Raj Mandir Cinema",
+    "city_slug": "jaipur",
+    "lat": 26.9159,
+    "lng": 75.8104,
+    "tags": { "name": "Raj Mandir Cinema", "amenity": "cinema" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/218",
+    "name": "Gem Palace MI Road",
+    "city_slug": "jaipur",
+    "lat": 26.9163,
+    "lng": 75.8142,
+    "tags": { "name": "Gem Palace MI Road", "shop": "jewelry" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/219",
+    "name": "Lassiwala MI Road",
+    "city_slug": "jaipur",
+    "lat": 26.9165,
+    "lng": 75.8122,
+    "tags": { "name": "Lassiwala MI Road", "amenity": "fast_food" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/220",
+    "name": "Choti Chaupar Metro Station",
+    "city_slug": "jaipur",
+    "lat": 26.9248,
+    "lng": 75.8185,
+    "tags": { "name": "Choti Chaupar Metro Station", "railway": "subway_entrance" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/221",
+    "name": "World Trade Park Jaipur",
+    "city_slug": "jaipur",
+    "lat": 26.8549,
+    "lng": 75.8143,
+    "tags": { "name": "World Trade Park Jaipur", "shop": "mall" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/222",
+    "name": "Gaurav Tower Malviya Nagar",
+    "city_slug": "jaipur",
+    "lat": 26.8541,
+    "lng": 75.8087,
+    "tags": { "name": "Gaurav Tower Malviya Nagar", "shop": "department_store" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/223",
+    "name": "MNIT Jaipur Campus",
+    "city_slug": "jaipur",
+    "lat": 26.864,
+    "lng": 75.8108,
+    "tags": { "name": "MNIT Jaipur Campus", "amenity": "university" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/224",
+    "name": "Fortis Escorts Hospital Jaipur",
+    "city_slug": "jaipur",
+    "lat": 26.8452,
+    "lng": 75.8058,
+    "tags": { "name": "Fortis Escorts Hospital Jaipur", "amenity": "hospital" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/225",
+    "name": "Nothing Before Coffee Malviya",
+    "city_slug": "jaipur",
+    "lat": 26.8565,
+    "lng": 75.8129,
+    "tags": { "name": "Nothing Before Coffee Malviya", "amenity": "cafe" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/226",
+    "name": "Cult Fitness Malviya Nagar",
+    "city_slug": "jaipur",
+    "lat": 26.8579,
+    "lng": 75.8102,
+    "tags": { "name": "Cult Fitness Malviya Nagar", "leisure": "fitness_centre" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/227",
+    "name": "Malviya Quick Supermarket",
+    "city_slug": "jaipur",
+    "lat": 26.8594,
+    "lng": 75.8164,
+    "tags": { "name": "Malviya Quick Supermarket", "shop": "supermarket" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/228",
+    "name": "Vaishali Nagar Amrapali Circle",
+    "city_slug": "jaipur",
+    "lat": 26.9114,
+    "lng": 75.7435,
+    "tags": { "name": "Vaishali Nagar Amrapali Circle", "amenity": "marketplace" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/229",
+    "name": "Half Light Coffee Vaishali",
+    "city_slug": "jaipur",
+    "lat": 26.9128,
+    "lng": 75.7462,
+    "tags": { "name": "Half Light Coffee Vaishali", "amenity": "cafe" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/230",
+    "name": "Vaishali Active Wellness Studio",
+    "city_slug": "jaipur",
+    "lat": 26.9101,
+    "lng": 75.7418,
+    "tags": { "name": "Vaishali Active Wellness Studio", "leisure": "yoga" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/231",
+    "name": "Elements Mall Ajmer Road",
+    "city_slug": "jaipur",
+    "lat": 26.8975,
+    "lng": 75.7544,
+    "tags": { "name": "Elements Mall Ajmer Road", "shop": "mall" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/232",
+    "name": "Shalby Clinic Vaishali",
+    "city_slug": "jaipur",
+    "lat": 26.9132,
+    "lng": 75.7488,
+    "tags": { "name": "Shalby Clinic Vaishali", "amenity": "clinic" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/233",
+    "name": "Vaishali Family Pharmacy",
+    "city_slug": "jaipur",
+    "lat": 26.9098,
+    "lng": 75.7451,
+    "tags": { "name": "Vaishali Family Pharmacy", "amenity": "pharmacy" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/234",
+    "name": "Mansarovar Metro Station",
+    "city_slug": "jaipur",
+    "lat": 26.8794,
+    "lng": 75.7501,
+    "tags": { "name": "Mansarovar Metro Station", "railway": "station", "public_transport": "station" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/235",
+    "name": "New Aatish Market Metro",
+    "city_slug": "jaipur",
+    "lat": 26.8798,
+    "lng": 75.7652,
+    "tags": { "name": "New Aatish Market Metro", "railway": "subway_entrance" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/236",
+    "name": "Mansarovar Tech Workspaces",
+    "city_slug": "jaipur",
+    "lat": 26.8682,
+    "lng": 75.7647,
+    "tags": { "name": "Mansarovar Tech Workspaces", "office": "coworking" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/237",
+    "name": "Mansarovar Daily Convenience",
+    "city_slug": "jaipur",
+    "lat": 26.8669,
+    "lng": 75.7664,
+    "tags": { "name": "Mansarovar Daily Convenience", "shop": "convenience" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/238",
+    "name": "IIS College Campus Mansarovar",
+    "city_slug": "jaipur",
+    "lat": 26.8548,
+    "lng": 75.7695,
+    "tags": { "name": "IIS College Campus Mansarovar", "amenity": "college" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/239",
+    "name": "Jaipur HDFC Tech Branch",
+    "city_slug": "jaipur",
+    "lat": 26.912,
+    "lng": 75.7885,
+    "tags": { "name": "Jaipur HDFC Tech Branch", "amenity": "bank" }
+  },
+  {
+    "osm_id": "snapshot/jaipur/node/240",
+    "name": "Civil Lines Residential Enclave",
+    "city_slug": "jaipur",
+    "lat": 26.9112,
+    "lng": 75.7854,
+    "tags": { "name": "Civil Lines Residential Enclave", "building": "apartments" }
+  }
+]

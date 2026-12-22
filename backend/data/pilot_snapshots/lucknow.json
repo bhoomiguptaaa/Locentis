@@ -1,0 +1,322 @@
+[
+  {
+    "osm_id": "snapshot/lucknow/node/101",
+    "name": "Hazratganj Metro Station",
+    "city_slug": "lucknow",
+    "lat": 26.8495,
+    "lng": 80.9465,
+    "tags": { "name": "Hazratganj Metro Station", "railway": "station", "public_transport": "station" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/102",
+    "name": "KD Singh Babu Stadium Metro Station",
+    "city_slug": "lucknow",
+    "lat": 26.8577,
+    "lng": 80.9421,
+    "tags": { "name": "KD Singh Babu Stadium Metro Station", "railway": "subway_entrance" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/103",
+    "name": "Sahara Ganj Mall",
+    "city_slug": "lucknow",
+    "lat": 26.8518,
+    "lng": 80.945,
+    "tags": { "name": "Sahara Ganj Mall", "shop": "mall" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/104",
+    "name": "Cherry Tree Cafe Hazratganj",
+    "city_slug": "lucknow",
+    "lat": 26.8479,
+    "lng": 80.9478,
+    "tags": { "name": "Cherry Tree Cafe Hazratganj", "amenity": "cafe" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/105",
+    "name": "Tunday Kababi Nazirabad",
+    "city_slug": "lucknow",
+    "lat": 26.8452,
+    "lng": 80.9278,
+    "tags": { "name": "Tunday Kababi Nazirabad", "amenity": "restaurant" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/106",
+    "name": "Royal Cafe Hazratganj",
+    "city_slug": "lucknow",
+    "lat": 26.8484,
+    "lng": 80.9458,
+    "tags": { "name": "Royal Cafe Hazratganj", "amenity": "restaurant" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/107",
+    "name": "JJ Bakers Hazratganj",
+    "city_slug": "lucknow",
+    "lat": 26.8455,
+    "lng": 80.9486,
+    "tags": { "name": "JJ Bakers Hazratganj", "amenity": "bakery" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/108",
+    "name": "Universal Booksellers",
+    "city_slug": "lucknow",
+    "lat": 26.8469,
+    "lng": 80.9469,
+    "tags": { "name": "Universal Booksellers", "shop": "books" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/109",
+    "name": "Ram Advani Booksellers",
+    "city_slug": "lucknow",
+    "lat": 26.8488,
+    "lng": 80.9447,
+    "tags": { "name": "Ram Advani Booksellers", "shop": "books" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/110",
+    "name": "Ganj Heritage Apparel",
+    "city_slug": "lucknow",
+    "lat": 26.8461,
+    "lng": 80.9454,
+    "tags": { "name": "Ganj Heritage Apparel", "shop": "clothes" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/111",
+    "name": "SEWA Chikankari House",
+    "city_slug": "lucknow",
+    "lat": 26.8492,
+    "lng": 80.9481,
+    "tags": { "name": "SEWA Chikankari House", "shop": "boutique" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/112",
+    "name": "Civil Hospital Hazratganj",
+    "city_slug": "lucknow",
+    "lat": 26.8442,
+    "lng": 80.9498,
+    "tags": { "name": "Civil Hospital Hazratganj", "amenity": "hospital" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/113",
+    "name": "State Bank Hazratganj Circle",
+    "city_slug": "lucknow",
+    "lat": 26.8473,
+    "lng": 80.9441,
+    "tags": { "name": "State Bank Hazratganj Circle", "amenity": "bank" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/114",
+    "name": "Begum Hazrat Mahal Park",
+    "city_slug": "lucknow",
+    "lat": 26.8482,
+    "lng": 80.9408,
+    "tags": { "name": "Begum Hazrat Mahal Park", "leisure": "park" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/115",
+    "name": "University of Lucknow Campus",
+    "city_slug": "lucknow",
+    "lat": 26.8665,
+    "lng": 80.937,
+    "tags": { "name": "University of Lucknow Campus", "amenity": "university" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/116",
+    "name": "Charbagh Metro Station",
+    "city_slug": "lucknow",
+    "lat": 26.8325,
+    "lng": 80.9218,
+    "tags": { "name": "Charbagh Metro Station", "railway": "station", "public_transport": "station" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/117",
+    "name": "Lucknow Junction Railway Terminal",
+    "city_slug": "lucknow",
+    "lat": 26.8318,
+    "lng": 80.9206,
+    "tags": { "name": "Lucknow Junction Railway Terminal", "railway": "station" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/118",
+    "name": "Charbagh Wellness Pharmacy",
+    "city_slug": "lucknow",
+    "lat": 26.834,
+    "lng": 80.9242,
+    "tags": { "name": "Charbagh Wellness Pharmacy", "amenity": "pharmacy" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/119",
+    "name": "Naka Hindola Bazaar",
+    "city_slug": "lucknow",
+    "lat": 26.8388,
+    "lng": 80.9246,
+    "tags": { "name": "Naka Hindola Bazaar", "amenity": "marketplace" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/120",
+    "name": "Roastery Coffee House Gomti Nagar",
+    "city_slug": "lucknow",
+    "lat": 26.8672,
+    "lng": 81.0014,
+    "tags": { "name": "Roastery Coffee House Gomti Nagar", "amenity": "cafe" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/121",
+    "name": "Wave Mall Gomti Nagar",
+    "city_slug": "lucknow",
+    "lat": 26.8691,
+    "lng": 80.9987,
+    "tags": { "name": "Wave Mall Gomti Nagar", "shop": "mall" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/122",
+    "name": "Fun Republic Mall",
+    "city_slug": "lucknow",
+    "lat": 26.8584,
+    "lng": 80.9749,
+    "tags": { "name": "Fun Republic Mall", "shop": "mall" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/123",
+    "name": "Vibhuti Khand IT Cyber Tower",
+    "city_slug": "lucknow",
+    "lat": 26.8689,
+    "lng": 81.0024,
+    "tags": { "name": "Vibhuti Khand IT Cyber Tower", "office": "it" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/124",
+    "name": "Workpod Coworking Vibhuti Khand",
+    "city_slug": "lucknow",
+    "lat": 26.8703,
+    "lng": 81.0046,
+    "tags": { "name": "Workpod Coworking Vibhuti Khand", "office": "coworking" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/125",
+    "name": "Gomti Nagar Tech Incubator",
+    "city_slug": "lucknow",
+    "lat": 26.8668,
+    "lng": 81.0068,
+    "tags": { "name": "Gomti Nagar Tech Incubator", "amenity": "coworking_space" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/126",
+    "name": "Dr Ram Manohar Lohia Institute",
+    "city_slug": "lucknow",
+    "lat": 26.8648,
+    "lng": 80.9999,
+    "tags": { "name": "Dr Ram Manohar Lohia Institute", "amenity": "hospital" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/127",
+    "name": "Gold's Fitness Gomti Nagar",
+    "city_slug": "lucknow",
+    "lat": 26.8679,
+    "lng": 81.0031,
+    "tags": { "name": "Gold's Fitness Gomti Nagar", "leisure": "fitness_centre" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/128",
+    "name": "Patrakarpuram Market",
+    "city_slug": "lucknow",
+    "lat": 26.8576,
+    "lng": 80.9974,
+    "tags": { "name": "Patrakarpuram Market", "amenity": "marketplace" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/129",
+    "name": "Spencer's Fresh Gomti Nagar",
+    "city_slug": "lucknow",
+    "lat": 26.8654,
+    "lng": 81.0018,
+    "tags": { "name": "Spencer's Fresh Gomti Nagar", "shop": "supermarket" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/130",
+    "name": "Munshipulia Metro Station",
+    "city_slug": "lucknow",
+    "lat": 26.8884,
+    "lng": 81.0012,
+    "tags": { "name": "Munshipulia Metro Station", "railway": "station", "public_transport": "station" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/131",
+    "name": "Indira Nagar Metro Station",
+    "city_slug": "lucknow",
+    "lat": 26.8781,
+    "lng": 80.9943,
+    "tags": { "name": "Indira Nagar Metro Station", "railway": "subway_entrance" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/132",
+    "name": "Bhootnath Commercial Plaza",
+    "city_slug": "lucknow",
+    "lat": 26.8745,
+    "lng": 80.985,
+    "tags": { "name": "Bhootnath Commercial Plaza", "landuse": "commercial" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/133",
+    "name": "Munshipulia Quick Mart",
+    "city_slug": "lucknow",
+    "lat": 26.8871,
+    "lng": 80.9978,
+    "tags": { "name": "Munshipulia Quick Mart", "shop": "convenience" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/134",
+    "name": "Indira Nagar Yoga Collective",
+    "city_slug": "lucknow",
+    "lat": 26.8856,
+    "lng": 80.9948,
+    "tags": { "name": "Indira Nagar Yoga Collective", "leisure": "yoga" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/135",
+    "name": "Aliganj Sector H College Circle",
+    "city_slug": "lucknow",
+    "lat": 26.8902,
+    "lng": 80.9462,
+    "tags": { "name": "Aliganj Sector H College Circle", "amenity": "college" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/136",
+    "name": "Kapoorthala Crossing Cinema",
+    "city_slug": "lucknow",
+    "lat": 26.8834,
+    "lng": 80.9441,
+    "tags": { "name": "Kapoorthala Crossing Cinema", "amenity": "cinema" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/137",
+    "name": "Aliganj Coffee Studio",
+    "city_slug": "lucknow",
+    "lat": 26.8888,
+    "lng": 80.9436,
+    "tags": { "name": "Aliganj Coffee Studio", "amenity": "cafe" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/138",
+    "name": "Vishal Mega Mart Aliganj",
+    "city_slug": "lucknow",
+    "lat": 26.8915,
+    "lng": 80.9479,
+    "tags": { "name": "Vishal Mega Mart Aliganj", "shop": "department_store" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/139",
+    "name": "Phoenix Palassio Mall",
+    "city_slug": "lucknow",
+    "lat": 26.8095,
+    "lng": 81.011,
+    "tags": { "name": "Phoenix Palassio Mall", "shop": "mall" }
+  },
+  {
+    "osm_id": "snapshot/lucknow/node/140",
+    "name": "Gomti Extension Apartments",
+    "city_slug": "lucknow",
+    "lat": 26.8124,
+    "lng": 81.0082,
+    "tags": { "name": "Gomti Extension Apartments", "building": "apartments" }
+  }
+]

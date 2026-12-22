@@ -28,7 +28,7 @@ function findCuratedCity(cityName) {
 }
 
 /**
- * Returns the 6 curated Indian business hub names for quick selection in the UI.
+ * Returns the curated Indian business hub names for quick selection in the UI.
  *
  * @returns {string[]}
  */
