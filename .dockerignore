@@ -1,0 +1,17 @@
+node_modules
+dist
+dist-ssr
+.git
+.gitignore
+.env
+.env.*
+**/.env
+**/.env.*
+backend/.env
+backend/.venv
+backend/locentis.db*
+**/__pycache__
+*.py[cod]
+.pytest_cache
+.DS_Store
+*.log
