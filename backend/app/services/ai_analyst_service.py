@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 import os
 import re
@@ -28,6 +30,7 @@ GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
 CATEGORY_LABELS: Dict[str, str] = {
     "cafe_fnb": "Cafes & F&B",
+    "cloud_kitchen": "Cloud Kitchen",
     "retail": "Retail",
     "tech_coworking": "Tech & Coworking",
     "health_wellness": "Health & Wellness",
@@ -47,6 +50,20 @@ CATEGORY_CONCEPTS: Dict[str, List[Tuple[str, str]]] = {
         (
             "Hybrid Dine-In Counter + Hyperlocal Cloud Kitchen",
             "Nearby apartment catchments and dine-in regulars",
+        ),
+    ],
+    "cloud_kitchen": [
+        (
+            "Multi-Brand Bowl & Biryani Delivery Pod",
+            "Dense apartment blocks, hostels, and late-night app orderers",
+        ),
+        (
+            "Office Lunch Subscription & Healthy Meal Kitchen",
+            "IT parks, hospitals, and weekday corporate clusters",
+        ),
+        (
+            "Late-Night Desserts, Coffee & Snack Dispatch Kitchen",
+            "College campuses and high-frequency delivery catchments",
         ),
     ],
     "retail": [
@@ -138,6 +155,37 @@ def _format_poi_list(pois: List[NormalizedPOI], limit: int = 5) -> str:
     )
 
 
+def _format_rent_number(value: float) -> str:
+    """Render rent figures without trailing .0 for readable ₹ citations."""
+    numeric = float(value)
+    if numeric.is_integer():
+        return str(int(numeric))
+    return f"{numeric:g}"
+
+
+def _rent_grounding_line(rent: Any) -> str:
+    """Describe rent with an explicit model-estimate vs. user-quoted label."""
+    effective = getattr(rent, "effective_rent_inr_sqft", None)
+    if effective is None:
+        effective = rent.mid
+    effective_str = _format_rent_number(effective)
+    if getattr(rent, "source", "model_estimate") == "user_quoted":
+        delta = getattr(rent, "delta_vs_estimate_pct", None)
+        delta_txt = (
+            f", {delta:+.1f}% vs. ₹{rent.mid}/sq.ft/mo model estimate"
+            if delta is not None
+            else f" vs. ₹{rent.mid}/sq.ft/mo model estimate"
+        )
+        return (
+            f"User-Quoted Rent (landlord quote): ₹{effective_str}/sq.ft/mo{delta_txt} "
+            f"(model range ₹{rent.min}–₹{rent.max}, {rent.city_tier}) — {rent.disclaimer}"
+        )
+    return (
+        f"Model Estimated Rent (NOT a landlord quote): ₹{rent.min}–₹{rent.max}/sq.ft/mo "
+        f"(Mid ₹{rent.mid}, {rent.city_tier}) — {rent.disclaimer}"
+    )
+
+
 def _build_site_grounding_context(site: SiteAnalyzeResponse) -> str:
     scoring = site.scoring
     sub = scoring.factor_breakdown.sub_scores
@@ -149,12 +197,21 @@ def _build_site_grounding_context(site: SiteAnalyzeResponse) -> str:
         f"{q_name}: anchors={q.demand_anchors}, competitors={q.competitors}, net_index={q.net_opportunity_index}"
         for q_name, q in scoring.quadrants.items()
     )
+    pop = scoring.population
+    pop_line = (
+        f"Catchment Population ({pop.source}, {pop.dataset_year}): ~{pop.estimated_population:,} "
+        f"residents ({pop.density_per_sqkm:,} people/km², tier={pop.density_tier}, "
+        f"cells_sampled={pop.cells_sampled})"
+        if pop is not None
+        else "Catchment Population: unavailable"
+    )
 
     return "\n".join(
         [
             f"Target Site: {city_label}, India (lat={site.location.lat:.5f}, lng={site.location.lng:.5f})",
             f"Category: {category_label} ({site.business_category}) | Radius: {site.radius_m}m",
             f"Locentis Viability Index (LVI): {scoring.viability_score}/100 (Grade {scoring.grade}, Confidence: {scoring.confidence})",
+            pop_line,
             (
                 f"Sub-Scores (0-100): Demand Pull={sub.demand_pull}, "
                 f"Competitive Headroom={sub.competitive_headroom}, "
@@ -168,7 +225,7 @@ def _build_site_grounding_context(site: SiteAnalyzeResponse) -> str:
             f"Risk Flags: {', '.join(scoring.risk_flags) if scoring.risk_flags else 'None'}",
             f"Directional Quadrants: {quadrant_lines}",
             f"Recommended Micro-Direction: {scoring.recommended_micro_direction} — {scoring.micro_direction_rationale}",
-            f"Estimated Rent (Model Estimate): ₹{rent.min}–₹{rent.max}/sq.ft/mo (Mid ₹{rent.mid}, {rent.city_tier})",
+            _rent_grounding_line(rent),
             f"POI Counts: competitors={site.counts.competitors}, demand_anchors={site.counts.demand_anchors}, complementary={site.counts.complementary}, total={site.counts.total}",
             f"Nearest Competitors: {_format_poi_list(site.pois.competitors)}",
             f"Nearest Demand Anchors: {_format_poi_list(site.pois.demand_anchors)}",
@@ -294,11 +351,34 @@ def _build_deterministic_memo(site: SiteAnalyzeResponse) -> AiMemoResponse:
         else "zero direct competitors mapped inside the radius"
     )
 
+    rent_effective = (
+        rent.effective_rent_inr_sqft
+        if rent.effective_rent_inr_sqft is not None
+        else float(rent.mid)
+    )
+    rent_effective_str = _format_rent_number(rent_effective)
+    rent_is_quoted = rent.source == "user_quoted"
+    if rent_is_quoted:
+        delta = rent.delta_vs_estimate_pct or 0.0
+        if delta > 0:
+            rent_position = f"{abs(delta):.1f}% above the local ₹{rent.mid}/sq.ft/mo model estimate"
+        elif delta < 0:
+            rent_position = f"{abs(delta):.1f}% below the local ₹{rent.mid}/sq.ft/mo model estimate"
+        else:
+            rent_position = f"in line with the local ₹{rent.mid}/sq.ft/mo model estimate"
+        rent_exec_phrase = (
+            f"User-quoted lease rent of ₹{rent_effective_str}/sq.ft/mo is {rent_position}"
+        )
+    else:
+        rent_exec_phrase = (
+            f"Model estimated commercial rent averages ₹{rent.mid}/sq.ft/mo (₹{rent.min}–₹{rent.max}) — "
+            f"no landlord quote entered, so treat this as a model estimate only"
+        )
+
     executive_verdict = (
         f"Target pin in {city_label} scores {scoring.viability_score}/100 (Grade {scoring.grade}, "
         f"{scoring.confidence} confidence) for {cat_label} within {site.radius_m}m, {anchor_phrase}. "
-        f"Estimated commercial lease costs average ₹{rent.mid}/sq.ft/mo (₹{rent.min}–₹{rent.max}), "
-        f"favoring disciplined unit economics around the {best_q} micro-quadrant."
+        f"{rent_exec_phrase}, favoring disciplined unit economics around the {best_q} micro-quadrant."
     )
 
     syn_phrase = (
@@ -313,15 +393,27 @@ def _build_deterministic_memo(site: SiteAnalyzeResponse) -> AiMemoResponse:
         if nearest_anchor
         else "with limited mapped anchor concentration"
     )
+    pop = scoring.population
+    pop_thesis_phrase = (
+        f" Catchment population totals ~{pop.estimated_population:,} residents "
+        f"({pop.density_per_sqkm:,} people/km²)."
+        if pop is not None
+        else ""
+    )
     micro_location_thesis = (
         f"Within {site.radius_m}m of ({site.location.lat:.4f}°, {site.location.lng:.4f}°), "
         f"{site.counts.demand_anchors} demand anchors ({anchor_thesis_phrase}) generate a {sub.demand_pull}/100 Demand Pull while "
         f"{comp_phrase} ({site.counts.competitors} total rivals). "
         f"The {best_q} quadrant scores {best_q_metrics.net_opportunity_index}/100 net opportunity "
-        f"({best_q_metrics.demand_anchors} anchors vs. {best_q_metrics.competitors} competitors). {syn_phrase}"
+        f"({best_q_metrics.demand_anchors} anchors vs. {best_q_metrics.competitors} competitors). "
+        f"{syn_phrase}{pop_thesis_phrase}"
     )
 
     strengths: List[str] = []
+    if pop is not None and pop.density_tier in ("very_high", "high"):
+        strengths.append(
+            f"Dense catchment headcount of ~{pop.estimated_population:,} residents ({pop.density_per_sqkm:,} people/km²) anchors sustained order volume."
+        )
     if nearest_anchor:
         strengths.append(
             f"Primary footfall driver {nearest_anchor.name} ({nearest_anchor.osm_type}) is {int(round(nearest_anchor.distance_m))}m from the pin (Demand Pull {sub.demand_pull}/100)."
@@ -368,12 +460,17 @@ def _build_deterministic_memo(site: SiteAnalyzeResponse) -> AiMemoResponse:
         )
     if not risks:
         risks.append(
-            f"Model rent benchmark of ₹{rent.min}–₹{rent.max}/sq.ft/mo ({rent.city_tier}) requires strong peak-hour throughput."
+            f"{'User-quoted lease' if rent_is_quoted else 'Model rent benchmark'} at "
+            f"₹{rent_effective_str}/sq.ft/mo ({rent.city_tier}) requires strong peak-hour throughput."
         )
 
     mitigation_strategies = [
         f"Prioritize storefront signage and street-facing frontage oriented toward the {best_q} quadrant ({best_q_metrics.demand_anchors} anchors).",
-        f"Keep fixed lease outlay near or below ₹{rent.mid}/sq.ft/mo by optimizing compact back-of-house footprint.",
+        (
+            f"Keep fixed lease outlay at or below your quoted ₹{rent_effective_str}/sq.ft/mo to protect payback."
+            if rent_is_quoted
+            else f"Keep fixed lease outlay near or below the ₹{rent.mid}/sq.ft/mo model estimate by optimizing compact back-of-house footprint."
+        ),
         (
             f"Differentiate product mix and loyalty pricing away from {nearest_comp.name}'s core hours."
             if nearest_comp
@@ -392,7 +489,8 @@ def _build_deterministic_memo(site: SiteAnalyzeResponse) -> AiMemoResponse:
             target_audience=audience,
             positioning_why=(
                 f"Captures {cat_label} demand flowing from {anchor_ref} while targeting "
-                f"the {best_q} micro-direction ({best_q_metrics.net_opportunity_index}/100 gap) at ~₹{rent.mid}/sq.ft/mo."
+                f"the {best_q} micro-direction ({best_q_metrics.net_opportunity_index}/100 gap) at "
+                f"{'quoted ' if rent_is_quoted else 'estimated '}₹{rent_effective_str}/sq.ft/mo."
             ),
         )
         for title, audience in concept_templates
@@ -404,7 +502,12 @@ def _build_deterministic_memo(site: SiteAnalyzeResponse) -> AiMemoResponse:
             focus="Physical footfall validation in target quadrant",
             actions=[
                 f"Run peak weekday/weekend footfall counts along the {best_q} approach toward {anchor_ref}.",
-                f"Benchmark landlord quotes against ₹{rent.min}–₹{rent.max}/sq.ft/mo ({rent.city_tier}).",
+                (
+                    f"Reconcile the user-quoted ₹{rent_effective_str}/sq.ft/mo against the "
+                    f"₹{rent.min}–₹{rent.max}/sq.ft/mo ({rent.city_tier}) model benchmark."
+                    if rent_is_quoted
+                    else f"Collect actual landlord quotes and benchmark against ₹{rent.min}–₹{rent.max}/sq.ft/mo ({rent.city_tier}) model estimate."
+                ),
             ],
         ),
         RoadmapPhase(
@@ -453,7 +556,8 @@ async def generate_investment_memo(
         prompt = "\n".join(
             [
                 "You are Locentis, an institutional Indian Commercial Real Estate & Location Intelligence Analyst.",
-                "Produce an investment-grade site memo strictly grounded in the real OpenStreetMap POIs, distances, LVI scores, quadrant gaps, and INR rent benchmarks below.",
+                "Produce an investment-grade site memo strictly grounded in the real OpenStreetMap POIs, distances, LVI scores, quadrant gaps, and INR rent figures below.",
+                "Explicitly distinguish Model Estimated Rent vs. User-Quoted Rent, citing the exact ₹/sq.ft/mo figure and whether a landlord quote is above or below the local benchmark.",
                 "Do NOT invent any POI names, distances, or statistics not present in the context.",
                 "Return strictly valid JSON matching this schema:",
                 "{",
@@ -568,7 +672,28 @@ def _build_deterministic_chat_reply(
             f"captures the widest uncontested demand gap."
         )
     elif re.search(r"rent|cost|lease|price|justif|footfall|anchor|worth|margin", q):
-        citations.append(f"Rent Estimate ₹{rent.min}–₹{rent.max}/sq.ft/mo")
+        rent_effective = (
+            rent.effective_rent_inr_sqft
+            if rent.effective_rent_inr_sqft is not None
+            else float(rent.mid)
+        )
+        rent_effective_str = _format_rent_number(rent_effective)
+        is_quoted = rent.source == "user_quoted"
+        if is_quoted:
+            delta = rent.delta_vs_estimate_pct or 0.0
+            direction = "above" if delta > 0 else ("below" if delta < 0 else "in line with")
+            citations.append(f"User-Quoted Rent ₹{rent_effective_str}/sq.ft/mo")
+            rent_sentence = (
+                f"Your user-quoted rent is ₹{rent_effective_str}/sq.ft/mo, "
+                f"{abs(delta):.1f}% {direction} the ₹{rent.mid}/sq.ft/mo model benchmark "
+                f"({rent.city_tier})."
+            )
+        else:
+            citations.append(f"Model Rent Estimate ₹{rent.min}–₹{rent.max}/sq.ft/mo")
+            rent_sentence = (
+                f"Rent is a model estimate only at ₹{rent.min}–₹{rent.max}/sq.ft/mo "
+                f"(midpoint ₹{rent.mid}, {rent.city_tier}); enter a landlord quote for accurate ROI."
+            )
         if nearest_anchor:
             citations.append(
                 f"{nearest_anchor.name} ({int(round(nearest_anchor.distance_m))}m)"
@@ -579,8 +704,7 @@ def _build_deterministic_chat_reply(
             else f"{site.counts.demand_anchors} mapped anchors"
         )
         reply = (
-            f"Model rent is estimated at ₹{rent.min}–₹{rent.max}/sq.ft/mo (midpoint ₹{rent.mid}, "
-            f"{rent.city_tier}). With Demand Pull at {sub.demand_pull}/100 driven by {anchor_note} "
+            f"{rent_sentence} With Demand Pull at {sub.demand_pull}/100 driven by {anchor_note} "
             f"and LVI {scoring.viability_score}/100 (Grade {scoring.grade}), target compact footprints "
             f"to keep occupancy costs sustainable."
         )
@@ -594,11 +718,22 @@ def _build_deterministic_chat_reply(
             citations.append(
                 f"{nearest_comp.name} ({int(round(nearest_comp.distance_m))}m)"
             )
+        rent_effective = (
+            rent.effective_rent_inr_sqft
+            if rent.effective_rent_inr_sqft is not None
+            else float(rent.mid)
+        )
+        rent_effective_str = _format_rent_number(rent_effective)
+        rent_phrase = (
+            f"user-quoted rent ₹{rent_effective_str}/sq.ft/mo"
+            if rent.source == "user_quoted"
+            else f"model estimated rent around ₹{rent.mid}/sq.ft/mo"
+        )
         reply = (
             f"This pin scores {scoring.viability_score}/100 (Grade {scoring.grade}) with "
             f"{site.counts.demand_anchors} demand anchors (Demand Pull {sub.demand_pull}/100), "
             f"{site.counts.competitors} competitors (Headroom {sub.competitive_headroom}/100), "
-            f"and model rent around ₹{rent.mid}/sq.ft/mo. Prioritize the {best_q} quadrant "
+            f"and {rent_phrase}. Prioritize the {best_q} quadrant "
             f"({best_q_metrics.net_opportunity_index}/100 net opportunity)."
         )
 
@@ -625,7 +760,8 @@ async def chat_with_spatial_analyst(
         system_instruction = "\n".join(
             [
                 "You are Locentis Spatial Analyst, an Indian commercial site selection advisor.",
-                "Answer in 2 to 4 crisp, evidence-based sentences citing ONLY the real POI names, distances in meters, quadrant indices, LVI sub-scores, and INR rent estimates provided below.",
+                "Answer in 2 to 4 crisp, evidence-based sentences citing ONLY the real POI names, distances in meters, quadrant indices, LVI sub-scores, and INR rent figures provided below.",
+                "Always label rent as Model Estimated Rent or User-Quoted Rent and state whether a quote is above or below the model benchmark.",
                 "",
                 context,
             ]
@@ -692,13 +828,15 @@ def _build_comparison_grounding_context(
         base = s.unit_economics.scenarios["base"]
         flags = ", ".join(s.site_analysis.scoring.risk_flags) or "None"
         payback_str = f"{s.payback_months} months" if s.payback_months is not None else "No Payback (Negative Net)"
+        site_rent = s.site_analysis.scoring.estimated_rent_inr_sqft
+        rent_tag = "User-Quoted" if site_rent.source == "user_quoted" else "Model-Estimated"
         blocks.append(
             f"Site {idx} [id={s.id}] \"{s.label}\" ({s.city_name}, {s.business_category}, {s.radius_m}m):\n"
             f"  LVI={s.viability_score}/100 (Grade {s.grade}) | DemandPull={sub.demand_pull}, "
             f"Headroom={sub.competitive_headroom}, Synergy={sub.ecosystem_synergy}, Access={sub.accessibility}\n"
             f"  POIs: competitors={s.site_analysis.counts.competitors}, anchors={s.site_analysis.counts.demand_anchors}, "
             f"complementary={s.site_analysis.counts.complementary} | RiskFlags={flags}\n"
-            f"  RentMid=₹{s.estimated_rent_mid}/sq.ft/mo | BreakEven={s.break_even_orders_day}/day | "
+            f"  Rent ({rent_tag}): ₹{s.estimated_rent_mid}/sq.ft/mo | BreakEven={s.break_even_orders_day}/day | "
             f"BaseNetProfit=₹{base.monthly_net_profit_inr}/mo | Payback={payback_str}"
         )
 
@@ -786,15 +924,20 @@ def _build_deterministic_comparison(
         f"(Grade {winner.grade}) and {winner_payback}."
     )
 
+    def _rent_desc(site: SavedSiteDetail) -> str:
+        site_rent = site.site_analysis.scoring.estimated_rent_inr_sqft
+        tag = "user-quoted" if site_rent.source == "user_quoted" else "model-estimated"
+        return f"{tag} ₹{int(round(site.estimated_rent_mid))}/sq.ft/mo"
+
     lowest_rent_site = next(s for s in sites if s.id == winners.lowest_rent_id)
     comparison_summary = (
         f"Comparing {len(sites)} shortlisted sites: {winner.label} ({winner.city_name}) "
         f"outperforms {runner_up.label} ({runner_up.viability_score}/100 LVI, {runner_payback}) "
         f"with {winner.site_analysis.counts.demand_anchors} demand anchors, "
         f"{winner.break_even_orders_day} break-even orders/day, and "
-        f"₹{int(round(winner.estimated_rent_mid))}/sq.ft/mo rent. "
-        f"{lowest_rent_site.label} offers the lowest lease benchmark at "
-        f"₹{int(round(lowest_rent_site.estimated_rent_mid))}/sq.ft/mo."
+        f"{_rent_desc(winner)} rent. "
+        f"{lowest_rent_site.label} offers the lowest lease figure at "
+        f"{_rent_desc(lowest_rent_site)}."
     )
 
     tradeoffs: List[SiteTradeoff] = []
@@ -805,7 +948,7 @@ def _build_deterministic_comparison(
         if s.id == winners.highest_viability_id:
             best_for = f"Strongest overall spatial score ({s.viability_score}/100 LVI, {s.site_analysis.counts.demand_anchors} anchors)."
         elif s.id == winners.lowest_rent_id:
-            best_for = f"Cost-efficient lease entry at ₹{int(round(s.estimated_rent_mid))}/sq.ft/mo."
+            best_for = f"Cost-efficient lease entry at {_rent_desc(s)}."
         elif s.id == winners.lowest_competition_pressure_id:
             best_for = f"Cleanest competitive headroom ({sub.competitive_headroom}/100) with lower rival saturation."
         else:
@@ -814,11 +957,11 @@ def _build_deterministic_comparison(
         if "HYPER_LOCAL_CANNIBALIZATION" in flags:
             key_risk = f"Hyper-local cannibalization within 200m ({s.site_analysis.counts.competitors} total rivals)."
         elif s.payback_months is None:
-            key_risk = f"Negative Base ROI under ₹{int(round(s.estimated_rent_mid))}/sq.ft/mo lease assumptions."
+            key_risk = f"Negative Base ROI under {_rent_desc(s)} lease assumptions."
         elif "LOW_ANCHOR_DENSITY" in flags:
             key_risk = f"Low anchor density ({s.site_analysis.counts.demand_anchors} anchors); requires active marketing."
         else:
-            key_risk = f"Requires {s.break_even_orders_day} orders/day to cover ₹{int(round(s.estimated_rent_mid))}/sq.ft/mo rent."
+            key_risk = f"Requires {s.break_even_orders_day} orders/day to cover {_rent_desc(s)} rent."
 
         tradeoffs.append(
             SiteTradeoff(
@@ -831,7 +974,7 @@ def _build_deterministic_comparison(
 
     decision_criteria = [
         f"Viability vs. Execution Risk: {winner.label} holds Grade {winner.grade} ({winner.viability_score}/100).",
-        f"Lease & Payback Efficiency: Break-even threshold of {winner.break_even_orders_day} orders/day vs. ₹{int(round(lowest_rent_site.estimated_rent_mid))}/sq.ft/mo floor in {lowest_rent_site.label}.",
+        f"Lease & Payback Efficiency: Break-even threshold of {winner.break_even_orders_day} orders/day vs. {_rent_desc(lowest_rent_site)} floor in {lowest_rent_site.label}.",
         "Micro-Direction Validation: Audit physical frontage in each site's recommended compass quadrant before lease signing.",
     ]
 
@@ -861,6 +1004,7 @@ async def compare_saved_sites(
                 "You are Locentis, an executive Indian Commercial Real Estate Investment Committee Analyst.",
                 "Compare the 2-3 shortlisted candidate sites below and select the best single recommended_site_id strictly from the provided site IDs.",
                 "Ground every comparison in the real LVI scores, sub-scores, risk flags, POI counts, INR rents, and payback months provided.",
+                "Clearly label each site's rent as User-Quoted or Model-Estimated and note above/below-benchmark position where relevant.",
                 "Return strictly valid JSON matching this schema:",
                 "{",
                 '  "recommended_site_id": "exact UUID from Site blocks above",',

@@ -46,6 +46,12 @@ jobs:
           DATABASE_URL: postgresql://locentis:locentis@127.0.0.1:5432/locentis
         run: python -m scripts.ingest_geofabrik --city all --seed-pilot-snapshots
 
+      - name: Seed WorldPop pilot grids into PostGIS
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://locentis:locentis@127.0.0.1:5432/locentis
+        run: python -m scripts.ingest_worldpop --city all --seed-pilot-snapshots
+
       - name: Run pytest suite
         env:
           TEST_DATABASE_URL: postgresql://locentis:locentis@127.0.0.1:5432/locentis

@@ -7,6 +7,7 @@ import {
   Compass,
   Database,
   Gauge,
+  Layers,
   Loader2,
   Radio,
   RefreshCw,
@@ -15,15 +16,56 @@ import {
   SlidersHorizontal,
   Sparkles,
   Target,
+  Users,
   X,
 } from 'lucide-react'
 
-const CATEGORY_LABELS = {
-  cafe_fnb: 'Cafes & F&B',
-  retail: 'Retail',
-  tech_coworking: 'Tech & Coworking',
-  health_wellness: 'Health & Wellness',
-  quick_commerce: 'Quick Commerce',
+const POPULATION_SOURCE_LABELS = {
+  'worldpop-postgis': 'WorldPop PostGIS',
+  'worldpop-pilot-grid': 'WorldPop Grid',
+  'urban-density-estimate': 'Estimated',
+}
+
+const DENSITY_TIER_BADGES = {
+  very_high: {
+    label: 'Very High',
+    classes: 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300',
+  },
+  high: {
+    label: 'High',
+    classes: 'border-cyan-500/35 bg-cyan-500/15 text-cyan-300',
+  },
+  moderate: {
+    label: 'Moderate',
+    classes: 'border-amber-500/35 bg-amber-500/15 text-amber-300',
+  },
+  low: {
+    label: 'Low',
+    classes: 'border-slate-600/80 bg-slate-800/80 text-slate-300',
+  },
+}
+import {
+  CATEGORY_LABELS,
+  FALLBACK_SCORING_WEIGHTS,
+} from '../constants/categories.js'
+
+const CLUSTER_STATE_META = {
+  optimal_hub: {
+    label: 'Optimal Hub',
+    cls: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300',
+  },
+  emerging_cluster: {
+    label: 'Emerging Cluster',
+    cls: 'border-cyan-500/40 bg-cyan-500/15 text-cyan-300',
+  },
+  underserved: {
+    label: 'Underserved',
+    cls: 'border-slate-700 bg-slate-800/80 text-slate-300',
+  },
+  oversaturated: {
+    label: 'Oversaturated',
+    cls: 'border-rose-500/40 bg-rose-500/15 text-rose-300',
+  },
 }
 
 const RISK_FLAG_STYLES = {
@@ -53,6 +95,35 @@ const WEIGHT_CONTROLS = [
   { key: 'synergy', label: 'Ecosystem Synergy' },
   { key: 'accessibility', label: 'Accessibility' },
 ]
+
+function formatCatchmentSummary(catchment, fallbackRadiusM) {
+  if (!catchment) {
+    return `Walk-In • ${fallbackRadiusM}m Radius`
+  }
+
+  const providerLabels = {
+    valhalla: 'Valhalla',
+    openrouteservice: 'OpenRouteService',
+    'estimated-road-isochrone': 'Road Estimate',
+    'geodesic-radius': 'Geodesic',
+  }
+  const providerLabel = providerLabels[catchment.provider] || catchment.provider
+
+  if (catchment.mode === 'delivery') {
+    const mins = catchment.travel_time_min || 15
+    return `Delivery • ${mins}-min Isochrone (${providerLabel}) • ${catchment.area_sqkm} km²`
+  }
+
+  const radiusLabel =
+    catchment.radius_m >= 1000
+      ? `${
+          catchment.radius_m % 1000 === 0
+            ? catchment.radius_m / 1000
+            : (catchment.radius_m / 1000).toFixed(1)
+        } km`
+      : `${catchment.radius_m} m`
+  return `Walk-In • ${radiusLabel} Radius • ${catchment.area_sqkm} km²`
+}
 
 function getGradeStyles(grade) {
   if (grade === 'A+' || grade === 'A') {
@@ -95,10 +166,24 @@ export default function SiteScorePanel({
   isSavingShortlist = false,
   isSiteShortlisted = false,
   shortlistError = null,
+  userRentInrSqft = null,
+  onApplyUserRent,
+  onResetUserRent,
 }) {
   const [isWeightsOpen, setIsWeightsOpen] = useState(false)
   const [isShortlistFormOpen, setIsShortlistFormOpen] = useState(false)
   const [shortlistLabel, setShortlistLabel] = useState('')
+  const [rentDraft, setRentDraft] = useState(null)
+
+  const rentEstimate = siteAnalysis?.scoring?.estimated_rent_inr_sqft
+  const rentSource = rentEstimate?.source
+  const rentQuotedValue = rentEstimate?.user_quoted_inr_sqft
+  const rentInput =
+    rentDraft !== null
+      ? rentDraft
+      : rentSource === 'user_quoted' && rentQuotedValue != null
+        ? String(rentQuotedValue)
+        : ''
 
   if (isAnalyzing && !siteAnalysis) {
     return <SiteScoreSkeleton targetCoords={targetCoords} />
@@ -153,6 +238,17 @@ export default function SiteScorePanel({
   const contributions = breakdown.contributions
   const normWeights = breakdown.normalized_weights
   const rent = scoring.estimated_rent_inr_sqft
+  const categoryProfile = scoring.category_profile
+  const clusterDynamics = scoring.cluster_dynamics
+  const safeWeights =
+    scoringWeights || categoryProfile?.default_weights || FALLBACK_SCORING_WEIGHTS
+  const clusterMeta =
+    CLUSTER_STATE_META[clusterDynamics?.cluster_state] ||
+    CLUSTER_STATE_META.underserved
+  const decayLabel =
+    categoryProfile?.default_mode === 'delivery'
+      ? 'Delivery Broad Decay'
+      : 'Walk-In Steep Decay'
 
   const factors = [
     {
@@ -270,6 +366,54 @@ export default function SiteScorePanel({
         <p className="mt-2 font-mono text-[11px] text-slate-400">
           Pin: {location.lat.toFixed(4)}°, {location.lng.toFixed(4)}° • {radiusM}m radius
         </p>
+
+        <div className="mt-2">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-medium ${
+              siteAnalysis.catchment?.mode === 'delivery'
+                ? 'border-cyan-500/35 bg-cyan-500/10 text-cyan-300'
+                : 'border-slate-700/80 bg-slate-900/90 text-slate-300'
+            }`}
+          >
+            <Compass className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span>{formatCatchmentSummary(siteAnalysis.catchment, radiusM)}</span>
+          </span>
+        </div>
+
+        {scoring.population && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-700/70 bg-slate-900/70 px-2.5 py-1.5 text-[11px] text-slate-300">
+            <Users className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
+            <span className="font-medium text-slate-100">
+              ~{Number(scoring.population.estimated_population || 0).toLocaleString('en-IN')}{' '}
+              residents
+            </span>
+            <span className="text-slate-500">•</span>
+            <span className="font-mono text-[10px] text-slate-300">
+              {Math.round(Number(scoring.population.density_per_sqkm || 0)).toLocaleString(
+                'en-IN'
+              )}
+              /km²
+            </span>
+            <span
+              className={`rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${
+                (
+                  DENSITY_TIER_BADGES[scoring.population.density_tier] ||
+                  DENSITY_TIER_BADGES.moderate
+                ).classes
+              }`}
+            >
+              {
+                (
+                  DENSITY_TIER_BADGES[scoring.population.density_tier] ||
+                  DENSITY_TIER_BADGES.moderate
+                ).label
+              }
+            </span>
+            <span className="ml-auto text-[10px] text-slate-400">
+              {POPULATION_SOURCE_LABELS[scoring.population.source] || 'Estimated'}
+            </span>
+          </div>
+        )}
 
         {/* Shortlist Site Controls */}
         <div className="mt-3 border-t border-slate-800/75 pt-2.5">
@@ -441,6 +585,57 @@ export default function SiteScorePanel({
         )}
       </section>
 
+      {/* Cluster & Decay Dynamics */}
+      {clusterDynamics && (
+        <section
+          aria-label="Cluster and decay dynamics"
+          className="rounded-xl border border-slate-800/90 bg-slate-950/75 p-3.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Layers
+                className="h-3.5 w-3.5 text-teal-400"
+                aria-hidden="true"
+              />
+              <h3 className="text-xs font-semibold text-slate-100">
+                Cluster & Decay Dynamics
+              </h3>
+            </div>
+
+            <span
+              className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${clusterMeta.cls}`}
+            >
+              {clusterMeta.label}
+            </span>
+          </div>
+
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {clusterDynamics.agglomeration_bonus > 0 && (
+              <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-300">
+                +{clusterDynamics.agglomeration_bonus.toFixed(1)} pts Agglomeration Lift
+              </span>
+            )}
+
+            {clusterDynamics.cannibalization_penalty > 0 && (
+              <span className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-rose-300">
+                -{clusterDynamics.cannibalization_penalty.toFixed(1)} pts Cannibalization Penalty
+              </span>
+            )}
+
+            <span className="rounded-md border border-slate-700/80 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-300">
+              {decayLabel}
+              {categoryProfile?.decay_lambdas
+                ? ` (λ=${categoryProfile.decay_lambdas.demand.toFixed(1)})`
+                : ''}
+            </span>
+          </div>
+
+          <p className="mt-2 text-[11px] leading-relaxed text-slate-300">
+            {clusterDynamics.explanation}
+          </p>
+        </section>
+      )}
+
       {/* Interactive Scoring Weight Sliders */}
       <section className="rounded-xl border border-slate-800/90 bg-slate-950/75 p-3.5">
         <div className="flex items-center justify-between gap-2">
@@ -463,14 +658,14 @@ export default function SiteScorePanel({
             className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[10px] font-medium text-slate-300 transition hover:border-slate-700 hover:text-emerald-300"
           >
             <RotateCcw className="h-3 w-3" aria-hidden="true" />
-            <span>Reset Defaults</span>
+            <span>Reset to Category Defaults</span>
           </button>
         </div>
 
         {isWeightsOpen && (
           <div className="mt-3 space-y-2.5 border-t border-slate-800/80 pt-3">
             {WEIGHT_CONTROLS.map(({ key, label }) => {
-              const rawVal = scoringWeights[key]
+              const rawVal = safeWeights[key]
               const normPct = Math.round((normWeights[key] || 0) * 100)
               return (
                 <label key={key} className="block">
@@ -488,7 +683,7 @@ export default function SiteScorePanel({
                     value={rawVal}
                     onChange={(event) => {
                       const nextValue = Number(event.target.value)
-                      const nextWeights = { ...scoringWeights, [key]: nextValue }
+                      const nextWeights = { ...safeWeights, [key]: nextValue }
                       const sum =
                         nextWeights.demand +
                         nextWeights.competition +
@@ -564,9 +759,9 @@ export default function SiteScorePanel({
         </p>
       </section>
 
-      {/* Estimated Commercial Rent Benchmark */}
+      {/* Commercial Rent: Model Estimate vs. User-Quoted Override */}
       <section className="rounded-xl border border-slate-800/90 bg-slate-950/75 p-3.5">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-2">
             <Building2
               className="h-4 w-4 text-teal-400"
@@ -574,25 +769,119 @@ export default function SiteScorePanel({
             />
             <div>
               <h3 className="text-xs font-semibold text-slate-100">
-                Benchmark Rent Estimate
+                Commercial Rent
               </h3>
               <p className="text-[10px] text-slate-400">{rent.city_tier}</p>
             </div>
           </div>
 
-          <span className="rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-300">
-            Model Estimate
-          </span>
+          <div className="flex flex-wrap items-center justify-end gap-1">
+            {rent.source === 'user_quoted' ? (
+              <>
+                <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                  User Quoted
+                </span>
+                {rent.delta_vs_estimate_pct != null && (
+                  <span
+                    className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                      rent.delta_vs_estimate_pct > 0
+                        ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+                        : rent.delta_vs_estimate_pct < 0
+                          ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                          : 'border-slate-600 bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    {rent.delta_vs_estimate_pct > 0 ? '+' : ''}
+                    {rent.delta_vs_estimate_pct}% vs est.
+                  </span>
+                )}
+              </>
+            ) : (
+              <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                Model Estimate
+              </span>
+            )}
+          </div>
         </div>
 
-        <div className="mt-2.5 flex items-baseline justify-between gap-2 border-t border-slate-800/70 pt-2.5">
-          <span className="text-xs text-slate-400">
-            ₹{rent.min} – ₹{rent.max} /sq.ft/mo
-          </span>
-          <span className="text-sm font-bold text-emerald-300">
-            Mid: ₹{rent.mid}/sq.ft/mo
-          </span>
+        <div className="mt-2.5 flex flex-wrap items-baseline justify-between gap-2 border-t border-slate-800/70 pt-2.5">
+          {rent.source === 'user_quoted' ? (
+            <>
+              <span className="text-xs text-emerald-300">
+                Quoted: ₹{rent.effective_rent_inr_sqft}/sq.ft/mo
+              </span>
+              <span className="text-[11px] text-slate-400">
+                Model est.: ₹{rent.mid}/sq.ft/mo (₹{rent.min}–₹{rent.max})
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="text-xs text-slate-400">
+                ₹{rent.min} – ₹{rent.max} /sq.ft/mo
+              </span>
+              <span className="text-sm font-bold text-emerald-300">
+                Mid: ₹{rent.mid}/sq.ft/mo
+              </span>
+            </>
+          )}
         </div>
+
+        {rent.disclaimer && (
+          <p
+            className={`mt-2 rounded-lg border px-2.5 py-1.5 text-[11px] leading-relaxed ${
+              rent.source === 'user_quoted'
+                ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-200'
+                : 'border-amber-500/25 bg-amber-500/10 text-amber-200'
+            }`}
+          >
+            {rent.disclaimer}
+          </p>
+        )}
+
+        <form
+          onSubmit={(event) => {
+            event.preventDefault()
+            const parsed = Number.parseFloat(rentInput)
+            if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 5000) return
+            setRentDraft(null)
+            onApplyUserRent?.(parsed)
+          }}
+          className="mt-2.5 flex flex-wrap items-center gap-1.5"
+        >
+          <input
+            type="number"
+            min="1"
+            max="5000"
+            step="0.5"
+            value={rentInput}
+            onChange={(event) => setRentDraft(event.target.value)}
+            placeholder="Enter actual rent ₹/sq.ft/mo"
+            aria-label="Actual quoted rent in INR per sq.ft per month"
+            className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-emerald-500/60 focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={
+              !Number.isFinite(Number.parseFloat(rentInput)) ||
+              Number.parseFloat(rentInput) <= 0 ||
+              Number.parseFloat(rentInput) > 5000
+            }
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <span>Apply</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setRentDraft(null)
+              onResetUserRent?.()
+            }}
+            disabled={rent.source !== 'user_quoted' && !userRentInrSqft}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-slate-600 hover:text-emerald-300 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <span>Reset to Estimate</span>
+          </button>
+        </form>
       </section>
     </div>
   )

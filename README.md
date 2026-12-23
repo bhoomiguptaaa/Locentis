@@ -8,7 +8,7 @@ Locentis is an India-focused commercial location intelligence platform combining
 
 Choosing a physical storefront, cloud kitchen, dark store, or workspace in Indian urban markets typically relies on disconnected broker quotes and intuition rather than verifiable street-level catchment math. Locentis lets operators and expansion teams:
 
-- **Scan any location in India** (`lat: 6.0–37.5`, `lng: 68.0–97.5`) within a `500m–3,000m` catchment radius across five business categories (`cafe_fnb`, `retail`, `tech_coworking`, `health_wellness`, `quick_commerce`).
+- **Scan any location in India** (`lat: 6.0–37.5`, `lng: 68.0–97.5`) within a `500m–3,000m` walk-in radius or a delivery travel-time isochrone across six business categories (`cafe_fnb`, `cloud_kitchen`, `retail`, `tech_coworking`, `health_wellness`, `quick_commerce`).
 - **Audit competitors, demand anchors, and complementary businesses** using real OpenStreetMap POIs rendered as interactive Mapbox GeoJSON layers and density heatmaps.
 - **Inspect explainable site scoring** via the Locentis Viability Index (LVI) with real-time weight tuning and 4-quadrant (`NE`, `NW`, `SE`, `SW`) directional gap analysis.
 - **Stress-test commercial lease economics in INR** with category baselines, break-even daily orders, Conservative/Base/Optimistic scenarios, and a 12-month cash-flow ramp curve.
@@ -42,19 +42,20 @@ flowchart LR
 
 Every scanned pin receives a deterministic **0–100 Viability Score**, executive grade (`A+` to `D`), and confidence indicator (`high` >= 15 POIs, `medium` >= 6 POIs, `low` < 6 POIs):
 
-1. **Exponential Distance-Decay Weighting**:
-   Every POI inside `radius_m` is weighted by `exp(-lambda * (distance_m / radius_m))`, giving walkable proximity within `200m–300m` substantially higher weight than edge-of-catchment POIs (`lambda = 2.6` for demand anchors, `3.0` for competitors, `2.4` for complementary venues).
-2. **Demand Anchor Tier Multipliers**:
-   Foot-traffic generators in `demand_anchors` are scaled by real-world draw:
-   - **Tier 1 (`1.6x`)**: Rail/metro stations, subway entrances, malls, universities, department stores, marketplaces.
-   - **Tier 2 (`1.3x`)**: Hospitals, colleges, commercial zones, clinics, rail halts.
-   - **Tier 3 / Offices (`1.0x`)**: IT/company/coworking/government offices, bus stations, transit platforms (`0.9x` default for other anchors).
-3. **Hyper-Local Cannibalization Penalty & Risk Flags**:
-   Direct competitors within `200m` of the target pin trigger a `-10` pt penalty per neighbor (capped at `-30` pts) on `competitive_headroom` and raise `HYPER_LOCAL_CANNIBALIZATION`. Additional flags surface `LOW_ANCHOR_DENSITY`, `SATURATED_CATCHMENT`, and `SPARSE_OSM_DATA`.
-4. **Tunable Factor Weights**:
-   Default sub-score weights are **Demand Pull (`0.35`)**, **Competitive Headroom (`0.30`)**, **Ecosystem Synergy (`0.20`)**, and **Accessibility (`0.15`)**. Adjusted slider weights are normalized to `1.0` and recomputed immediately via `POST /api/v1/spatial/rescore` without re-querying Overpass.
-5. **4-Quadrant Directional Gap Analysis & Rent Benchmark**:
-   All POIs are partitioned relative to `(lat, lng)` into `NE`, `NW`, `SE`, and `SW` compass quadrants to compute a `net_opportunity_index` (`0–100`) and recommend the strongest micro-direction. Commercial rent benchmarks (`₹/sq.ft/mo`) are modeled from Indian city tiers combined with observed local POI density.
+1. **Category-Specific LVI Weights & Distance Decay**:
+   Each category (`cafe_fnb`, `cloud_kitchen`, `retail`, `tech_coworking`, `health_wellness`, `quick_commerce`) has its own default factor weights, exponential decay rates `exp(-lambda * (distance_m / radius_m))`, anchor multipliers, and `population_demand_share`. Walk-in formats use steep decay (`cafe_fnb`: demand `λ = 2.2`, competition `λ = 2.6`, synergy `λ = 1.8`), while delivery formats use broad decay (`cloud_kitchen`: demand `λ = 0.9`, competition `λ = 1.1`, synergy `λ = 1.0`). Fetch all profiles from `GET /api/v1/spatial/category-profiles`.
+2. **Agglomeration Dynamics vs. Cannibalization**:
+   Destination clusters can lift demand while hyper-local peers erode it. `cafe_fnb` carries a positive agglomeration bonus inside a `3–14` peer sweet spot (`+12` pts max), while `cloud_kitchen` has `0` walk-in cluster lift (`2–8` peer sweet spot) because delivery competition runs on apps. Direct competitors inside the category cannibalization radius apply a headroom penalty (e.g., `cafe_fnb`: `-10` pts per peer within `200m`, capped at `-30`). Risk flags surface `HYPER_LOCAL_CANNIBALIZATION`, `LOW_ANCHOR_DENSITY`, `SATURATED_CATCHMENT`, and `SPARSE_OSM_DATA`.
+3. **Demand Anchor Tier Multipliers**:
+   Foot-traffic generators in `demand_anchors` are scaled by category-calibrated draw (e.g., `cafe_fnb` weights malls/metro `1.6x`, while `cloud_kitchen` weights apartments/residential `1.6x / 1.55x` and discounts transit `0.8x`).
+4. **Delivery Mode Travel-Time Isochrones**:
+   With `service_mode="delivery"`, Locentis resolves a `travel_time_min` GeoJSON polygon via OpenRouteService (`ORS_API_KEY`) or Valhalla (`motor_scooter`), falling back to a deterministic road-calibrated polygon. POIs are filtered against the isochrone and PostGIS queries use `ST_Covers`, while the UI renders the catchment polygon on Mapbox.
+5. **WorldPop India Population Density Grid**:
+   `worldpop_cells` in PostGIS stores ~1km population grid cells (`backend/scripts/ingest_worldpop.py`, curated Lucknow/Jaipur snapshots in `backend/data/worldpop_snapshots/`). `demand_pull` blends WorldPop residential density with OSM anchor mass using each category's `population_demand_share` (e.g., `cloud_kitchen` `55%`, `cafe_fnb` `20%`).
+6. **Tunable Factor Weights & 4-Quadrant Gap Analysis**:
+   Slider weights are normalized to `1.0` and recomputed immediately via `POST /api/v1/spatial/rescore` without re-querying Overpass. All POIs are partitioned into `NE`, `NW`, `SE`, `SW` quadrants to compute a `net_opportunity_index` (`0–100`) and recommend the strongest micro-direction.
+7. **Explicit Rent Estimates & User-Quoted Rent Override**:
+   Commercial rent (`₹/sq.ft/mo`) is always labeled as a `model_estimate` with `min`/`mid`/`max`, `effective_rent_inr_sqft`, and a disclaimer. Pass `user_rent_inr_sqft` to `/api/v1/spatial/analyze` or `/rescore` (or use the inline rent control / slider in the UI) to switch to `source="user_quoted"`, get `delta_vs_estimate_pct` vs. the local benchmark, and keep the real quote synced across Site Score, ROI, AI memos, and shortlist comparisons.
 
 ---
 
@@ -66,7 +67,7 @@ Every scanned pin receives a deterministic **0–100 Viability Score**, executiv
 | `GET` | `/api/v1/spatial/coverage` | Pilot city Geofabrik ingestion status, POI counts, and PostGIS readiness |
 | `POST` | `/api/v1/spatial/scan` | Query PostGIS-first POIs (ingested pilot hubs) or cache/Overpass (`competitors`, `demand_anchors`, `complementary`) |
 | `POST` | `/api/v1/spatial/analyze` | Run POI scan plus LVI score, sub-scores, risk flags, quadrant gaps, and INR rent estimate |
-| `POST` | `/api/v1/spatial/rescore` | Recompute LVI score instantaneously from supplied POIs, PostGIS, or cache using updated factor weights |
+| `POST` | `/api/v1/spatial/rescore` | Recompute LVI score instantaneously from supplied POIs, PostGIS, or cache using updated factor weights and optional `user_rent_inr_sqft` |
 | `POST` | `/api/v1/economics/simulate` | Compute monthly lease burden, break-even daily orders, 3 scenarios, rent-to-revenue health, and 12m cash-flow ramp |
 | `GET` | `/api/v1/ai/status` | Report whether `GEMINI_API_KEY` is configured and return the active model identifier (unlimited) |
 | `POST` | `/api/v1/ai/investment-memo` | Generate structured investment memo grounded in scanned POIs and LVI scores (**rate-limited**) |
@@ -93,6 +94,16 @@ cd backend && ../.venv/bin/python -m scripts.ingest_geofabrik --city all --downl
 
 # 3. Stream an existing local .osm.pbf extract clipped to Lucknow or Jaipur
 cd backend && ../.venv/bin/python -m scripts.ingest_geofabrik --city lucknow --pbf data/geofabrik/central-zone-latest.osm.pbf
+```
+
+### WorldPop Population Density Ingestion (`lucknow` & `jaipur`)
+
+```bash
+# Seed curated pilot WorldPop grids into PostGIS (used by CI before pytest)
+cd backend && ../.venv/bin/python -m scripts.ingest_worldpop --city all --seed-pilot-snapshots
+
+# Clip a WorldPop India GeoTIFF raster (requires rasterio) into PostGIS
+cd backend && ../.venv/bin/python -m scripts.ingest_worldpop --city lucknow --geotiff data/worldpop/ind_ppp_2020_1km.tif
 ```
 
 ### AI Endpoint Rate Limiting
@@ -165,6 +176,7 @@ docker compose up --build -d
 
 # Seed Lucknow & Jaipur pilot snapshots into the running PostGIS container
 docker compose exec backend python -m scripts.ingest_geofabrik --city all --seed-pilot-snapshots
+docker compose exec backend python -m scripts.ingest_worldpop --city all --seed-pilot-snapshots
 ```
 
 - Frontend UI: `http://localhost:5173`

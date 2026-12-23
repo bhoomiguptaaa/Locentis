@@ -14,18 +14,22 @@ import { geocodeCity } from './services/mapService.js'
 import {
   analyzeSite,
   deleteShortlistSite,
+  fetchCategoryProfiles,
   fetchShortlist,
   rescoreSite,
   saveSiteToShortlist,
 } from './services/spatialApi.js'
+import { FALLBACK_SCORING_WEIGHTS } from './constants/categories.js'
 
 const SUGGESTED_CITIES = getSuggestedCities()
 
-const DEFAULT_SCORING_WEIGHTS = {
-  demand: 0.35,
-  competition: 0.3,
-  synergy: 0.2,
-  accessibility: 0.15,
+const DEFAULT_SERVICE_MODE_BY_CATEGORY = {
+  cafe_fnb: 'walk_in',
+  retail: 'walk_in',
+  tech_coworking: 'walk_in',
+  health_wellness: 'walk_in',
+  cloud_kitchen: 'delivery',
+  quick_commerce: 'delivery',
 }
 
 function buildSiteKey(siteAnalysis) {
@@ -48,9 +52,13 @@ export default function App() {
 
   // Live FastAPI spatial scan & scoring state
   const [scanCategory, setScanCategory] = useState('cafe_fnb')
+  const [serviceMode, setServiceMode] = useState('walk_in')
   const [scanRadius, setScanRadius] = useState(1000)
-  const [scoringWeights, setScoringWeights] = useState(DEFAULT_SCORING_WEIGHTS)
+  const [travelTimeMin, setTravelTimeMin] = useState(15)
+  const [categoryProfiles, setCategoryProfiles] = useState(null)
+  const [scoringWeights, setScoringWeights] = useState(null)
   const [targetCoords, setTargetCoords] = useState(null)
+  const [userRentInrSqft, setUserRentInrSqft] = useState(null)
   const [siteAnalysis, setSiteAnalysis] = useState(null)
   const [isAnalyzingSite, setIsAnalyzingSite] = useState(false)
   const [siteAnalysisError, setSiteAnalysisError] = useState(null)
@@ -103,6 +111,8 @@ export default function App() {
 
   useEffect(() => {
     const shortlistController = new AbortController()
+    const profilesController = new AbortController()
+
     fetchShortlist({ signal: shortlistController.signal })
       .then((items) => {
         if (!shortlistController.signal.aborted && Array.isArray(items)) {
@@ -111,8 +121,17 @@ export default function App() {
       })
       .catch(() => {})
 
+    fetchCategoryProfiles({ signal: profilesController.signal })
+      .then((profiles) => {
+        if (!profilesController.signal.aborted && profiles) {
+          setCategoryProfiles(profiles)
+        }
+      })
+      .catch(() => {})
+
     return () => {
       shortlistController.abort()
+      profilesController.abort()
       if (geocodeAbortRef.current) geocodeAbortRef.current.abort()
       if (scanAbortRef.current) scanAbortRef.current.abort()
       if (rescoreAbortRef.current) rescoreAbortRef.current.abort()
@@ -125,8 +144,11 @@ export default function App() {
     lng,
     radius = scanRadius,
     category = scanCategory,
+    mode = serviceMode,
+    travelMinutes = travelTimeMin,
     cityName = selectedCityData?.name || null,
     weights = scoringWeights,
+    userRent = userRentInrSqft,
   }) => {
     cancelPendingScan()
     const requestId = scanRequestIdRef.current
@@ -146,6 +168,9 @@ export default function App() {
           business_category: category,
           city_name: cityName,
           weights,
+          service_mode: mode,
+          travel_time_min: travelMinutes,
+          user_rent_inr_sqft: userRent,
         },
         { signal: controller.signal },
       )
@@ -198,9 +223,11 @@ export default function App() {
         setSearchQuery(curatedProfile.name)
         setSelectedCityData(curatedProfile)
         setTargetCoords(nextCoords)
+        setUserRentInrSqft(null)
         runSpatialScan({
           ...nextCoords,
           cityName: curatedProfile.name,
+          userRent: null,
         })
       }
       return
@@ -233,9 +260,11 @@ export default function App() {
         setSearchQuery(cityProfile.name)
         setSelectedCityData(cityProfile)
         setTargetCoords(nextCoords)
+        setUserRentInrSqft(null)
         runSpatialScan({
           ...nextCoords,
           cityName: cityProfile.name,
+          userRent: null,
         })
       }
     } finally {
@@ -255,9 +284,11 @@ export default function App() {
       lng: hotspot.coordinates[0],
     }
     setTargetCoords(nextCoords)
+    setUserRentInrSqft(null)
     runSpatialScan({
       ...nextCoords,
       cityName: selectedCityData?.name || null,
+      userRent: null,
     })
   }
 
@@ -266,19 +297,43 @@ export default function App() {
     setSearchWarning('')
     const nextCoords = { lat, lng }
     setTargetCoords(nextCoords)
+    setUserRentInrSqft(null)
     runSpatialScan({
       lat,
       lng,
       cityName: selectedCityData?.name || null,
+      userRent: null,
     })
   }
 
   const handleCategoryChange = (nextCategory) => {
+    const nextMode =
+      categoryProfiles?.[nextCategory]?.default_mode ||
+      DEFAULT_SERVICE_MODE_BY_CATEGORY[nextCategory] ||
+      'walk_in'
+
     setScanCategory(nextCategory)
+    setServiceMode(nextMode)
+    setScoringWeights(null)
+    setUserRentInrSqft(null)
+    cancelPendingRescore()
     if (targetCoords) {
       runSpatialScan({
         ...targetCoords,
         category: nextCategory,
+        mode: nextMode,
+        weights: null,
+        userRent: null,
+      })
+    }
+  }
+
+  const handleServiceModeChange = (nextMode) => {
+    setServiceMode(nextMode)
+    if (targetCoords) {
+      runSpatialScan({
+        ...targetCoords,
+        mode: nextMode,
       })
     }
   }
@@ -288,13 +343,24 @@ export default function App() {
     if (targetCoords) {
       runSpatialScan({
         ...targetCoords,
+        mode: 'walk_in',
         radius: nextRadius,
       })
     }
   }
 
-  const handleWeightsChange = (nextWeights) => {
-    setScoringWeights(nextWeights)
+  const handleTravelTimeChange = (nextMinutes) => {
+    setTravelTimeMin(nextMinutes)
+    if (targetCoords) {
+      runSpatialScan({
+        ...targetCoords,
+        mode: 'delivery',
+        travelMinutes: nextMinutes,
+      })
+    }
+  }
+
+  const triggerDebouncedRescore = (weightsToApply) => {
     if (!targetCoords || !siteAnalysis?.pois) return
 
     cancelPendingRescore()
@@ -310,8 +376,11 @@ export default function App() {
             radius_m: scanRadius,
             business_category: scanCategory,
             city_name: selectedCityData?.name || null,
-            weights: nextWeights,
+            weights: weightsToApply,
             pois: siteAnalysis.pois,
+            service_mode: serviceMode,
+            travel_time_min: travelTimeMin,
+            user_rent_inr_sqft: userRentInrSqft,
           },
           { signal: controller.signal },
         )
@@ -332,8 +401,63 @@ export default function App() {
     }, 200)
   }
 
+  const applyUserRentNow = async (nextRent) => {
+    setUserRentInrSqft(nextRent)
+    if (!targetCoords || !siteAnalysis?.pois) return
+
+    cancelPendingRescore()
+    const controller = new AbortController()
+    rescoreAbortRef.current = controller
+    const weightsForRescore =
+      scoringWeights ||
+      siteAnalysis?.scoring?.category_profile?.default_weights ||
+      categoryProfiles?.[scanCategory]?.default_weights ||
+      FALLBACK_SCORING_WEIGHTS
+
+    try {
+      const rescored = await rescoreSite(
+        {
+          lat: targetCoords.lat,
+          lng: targetCoords.lng,
+          radius_m: scanRadius,
+          business_category: scanCategory,
+          city_name: selectedCityData?.name || null,
+          weights: weightsForRescore,
+          pois: siteAnalysis.pois,
+          service_mode: serviceMode,
+          travel_time_min: travelTimeMin,
+          user_rent_inr_sqft: nextRent,
+        },
+        { signal: controller.signal },
+      )
+      if (!controller.signal.aborted) {
+        setSiteAnalysis(rescored)
+        setSiteAnalysisError(null)
+      }
+    } catch (error) {
+      if (error?.name !== 'AbortError' && !controller.signal.aborted) {
+        setSiteAnalysisError(error)
+      }
+    } finally {
+      if (rescoreAbortRef.current === controller) {
+        rescoreAbortRef.current = null
+      }
+    }
+  }
+
+  const handleWeightsChange = (nextWeights) => {
+    setScoringWeights(nextWeights)
+    triggerDebouncedRescore(nextWeights)
+  }
+
   const handleResetWeights = () => {
-    handleWeightsChange(DEFAULT_SCORING_WEIGHTS)
+    setScoringWeights(null)
+    const categoryDefaults =
+      (siteAnalysis?.business_category === scanCategory &&
+        siteAnalysis?.scoring?.category_profile?.default_weights) ||
+      categoryProfiles?.[scanCategory]?.default_weights ||
+      FALLBACK_SCORING_WEIGHTS
+    triggerDebouncedRescore(categoryDefaults)
   }
 
   const handleRetryScan = () => {
@@ -381,9 +505,22 @@ export default function App() {
     setSearchWarning('')
     setSearchQuery(cityProfile?.name || cityName)
     setSelectedCityData(cityProfile)
+    const savedMode =
+      site.site_analysis?.catchment?.mode ||
+      DEFAULT_SERVICE_MODE_BY_CATEGORY[site.business_category] ||
+      'walk_in'
+    const savedTravelMin =
+      site.site_analysis?.catchment?.travel_time_min || 15
+
     setScanCategory(site.business_category)
+    setServiceMode(savedMode)
     setScanRadius(site.radius_m)
+    setTravelTimeMin(savedTravelMin)
+    setScoringWeights(null)
     setTargetCoords(nextCoords)
+    setUserRentInrSqft(
+      site.site_analysis?.scoring?.estimated_rent_inr_sqft?.user_quoted_inr_sqft ?? null,
+    )
     setActiveTab('site-score')
 
     if (site.site_analysis) {
@@ -415,6 +552,7 @@ export default function App() {
     setSearchQuery('')
     setSelectedCityData(null)
     setTargetCoords(null)
+    setUserRentInrSqft(null)
     setSiteAnalysis(null)
     setSiteAnalysisError(null)
   }
@@ -467,8 +605,12 @@ export default function App() {
             onSelectHotspot={handleSelectHotspot}
             scanCategory={scanCategory}
             onScanCategoryChange={handleCategoryChange}
+            serviceMode={serviceMode}
+            onServiceModeChange={handleServiceModeChange}
             scanRadius={scanRadius}
             onScanRadiusChange={handleRadiusChange}
+            travelTimeMin={travelTimeMin}
+            onTravelTimeChange={handleTravelTimeChange}
             targetCoords={targetCoords}
             onScanLocation={handleScanLocation}
             siteAnalysis={siteAnalysis}
@@ -486,7 +628,13 @@ export default function App() {
             siteAnalysisError={siteAnalysisError}
             scanCategory={scanCategory}
             scanRadius={scanRadius}
-            scoringWeights={scoringWeights}
+            scoringWeights={
+              scoringWeights ||
+              (siteAnalysis?.business_category === scanCategory &&
+                siteAnalysis?.scoring?.category_profile?.default_weights) ||
+              categoryProfiles?.[scanCategory]?.default_weights ||
+              FALLBACK_SCORING_WEIGHTS
+            }
             onWeightsChange={handleWeightsChange}
             onResetWeights={handleResetWeights}
             onRetryScan={handleRetryScan}
@@ -498,6 +646,9 @@ export default function App() {
             onEconomicsSimulated={(data) =>
               setLatestEconomicsState({ siteKey: currentSiteKey, data })
             }
+            userRentInrSqft={userRentInrSqft}
+            onApplyUserRent={applyUserRentNow}
+            onResetUserRent={() => applyUserRentNow(null)}
           />
         </div>
       </main>

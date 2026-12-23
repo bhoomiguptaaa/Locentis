@@ -159,7 +159,17 @@ export function checkBackendHealth({ signal } = {}) {
  * @returns {Promise<object>}
  */
 export function analyzeSite(
-  { lat, lng, radius_m, business_category, city_name = null, weights = null },
+  {
+    lat,
+    lng,
+    radius_m,
+    business_category,
+    city_name = null,
+    weights = null,
+    service_mode = 'walk_in',
+    travel_time_min = 15,
+    user_rent_inr_sqft = null,
+  },
   { signal } = {},
 ) {
   const body = {
@@ -168,9 +178,14 @@ export function analyzeSite(
     radius_m,
     business_category,
     city_name: city_name || null,
+    service_mode,
+    travel_time_min,
   }
   if (weights) {
     body.weights = weights
+  }
+  if (user_rent_inr_sqft !== null && user_rent_inr_sqft !== undefined) {
+    body.user_rent_inr_sqft = user_rent_inr_sqft
   }
 
   return requestJson('/api/v1/spatial/analyze', {
@@ -192,6 +207,8 @@ export function analyzeSite(
  * @param {string | null} [payload.city_name]
  * @param {object} payload.weights
  * @param {object | null} [payload.pois]
+ * @param {'walk_in' | 'delivery'} [payload.service_mode='walk_in']
+ * @param {number} [payload.travel_time_min=15]
  * @param {object} [options]
  * @param {AbortSignal} [options.signal]
  * @returns {Promise<object>}
@@ -205,6 +222,9 @@ export function rescoreSite(
     city_name = null,
     weights,
     pois = null,
+    service_mode = 'walk_in',
+    travel_time_min = 15,
+    user_rent_inr_sqft = null,
   },
   { signal } = {},
 ) {
@@ -215,9 +235,14 @@ export function rescoreSite(
     business_category,
     city_name: city_name || null,
     weights,
+    service_mode,
+    travel_time_min,
   }
   if (pois) {
     body.pois = pois
+  }
+  if (user_rent_inr_sqft !== null && user_rent_inr_sqft !== undefined) {
+    body.user_rent_inr_sqft = user_rent_inr_sqft
   }
 
   return requestJson('/api/v1/spatial/rescore', {
@@ -288,4 +313,11 @@ export function compareShortlistedSites(siteIds, { signal } = {}) {
     body: { site_ids: siteIds },
     signal,
   })
+}
+
+/**
+ * Fetches category scoring profiles (weights, decay curves, agglomeration rules).
+ */
+export function fetchCategoryProfiles({ signal } = {}) {
+  return requestJson('/api/v1/spatial/category-profiles', { signal })
 }

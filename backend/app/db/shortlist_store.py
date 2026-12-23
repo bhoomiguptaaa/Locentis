@@ -86,7 +86,12 @@ def save_site(
     site_id = str(uuid.uuid4())
     created_at = datetime.now(timezone.utc).isoformat()
     city_name = (site_analysis.location.city_name or "Indian Market Site").strip()
-    estimated_rent_mid = float(site_analysis.scoring.estimated_rent_inr_sqft.mid)
+    rent_estimate = site_analysis.scoring.estimated_rent_inr_sqft
+    estimated_rent_mid = float(
+        rent_estimate.effective_rent_inr_sqft
+        if rent_estimate.effective_rent_inr_sqft is not None
+        else rent_estimate.mid
+    )
     break_even_orders_day = float(unit_economics.break_even_orders_per_day)
     payback_months = unit_economics.scenarios["base"].payback_months
 

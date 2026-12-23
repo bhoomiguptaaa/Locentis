@@ -455,7 +455,7 @@ function buildReportHtml(cityData, activeBrief) {
           <div class="kpi-value">${escapeHtml(cityData.metrics.competitionLevel)}</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">Avg Commercial Rent</div>
+          <div class="kpi-label">Avg Commercial Rent (Est.)</div>
           <div class="kpi-value">${escapeHtml(cityData.metrics.avgCommercialRent)}</div>
         </div>
         <div class="kpi-card">

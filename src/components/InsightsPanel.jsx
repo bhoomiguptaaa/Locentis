@@ -68,6 +68,9 @@ export default function InsightsPanel({
   isSiteShortlisted = false,
   shortlistError = null,
   onEconomicsSimulated,
+  userRentInrSqft = null,
+  onApplyUserRent,
+  onResetUserRent,
 }) {
   const [latestBriefState, setLatestBriefState] = useState(null)
   const [downloadedCityId, setDownloadedCityId] = useState(null)
@@ -282,6 +285,9 @@ export default function InsightsPanel({
             isSavingShortlist={isSavingShortlist}
             isSiteShortlisted={isSiteShortlisted}
             shortlistError={shortlistError}
+            userRentInrSqft={userRentInrSqft}
+            onApplyUserRent={onApplyUserRent}
+            onResetUserRent={onResetUserRent}
           />
         )}
 
@@ -289,12 +295,13 @@ export default function InsightsPanel({
           <UnitEconomicsPanel
             key={
               siteAnalysis
-                ? `${siteAnalysis.location.lat}:${siteAnalysis.location.lng}:${siteAnalysis.business_category}:${siteAnalysis.radius_m}`
+                ? `${siteAnalysis.location.lat}:${siteAnalysis.location.lng}:${siteAnalysis.business_category}:${siteAnalysis.radius_m}:${siteAnalysis.scoring?.estimated_rent_inr_sqft?.effective_rent_inr_sqft ?? ''}`
                 : 'no-econ-site'
             }
             siteAnalysis={siteAnalysis}
             isAnalyzingSite={isAnalyzingSite}
             onSimulationUpdated={onEconomicsSimulated}
+            onApplyUserRent={onApplyUserRent}
           />
         )}
 

@@ -24,15 +24,13 @@ import {
   YAxis,
 } from 'recharts'
 import { compareShortlistedSites } from '../services/spatialApi.js'
+import { CATEGORY_LABELS } from '../constants/categories.js'
 
 const SITE_COLORS = ['#10b981', '#22d3ee', '#f59e0b']
 
-const CATEGORY_LABELS = {
-  cafe_fnb: 'Cafes & F&B',
-  retail: 'Retail',
-  tech_coworking: 'Tech & Coworking',
-  health_wellness: 'Health & Wellness',
-  quick_commerce: 'Quick Commerce',
+function getRentSourceLabel(site) {
+  const source = site?.site_analysis?.scoring?.estimated_rent_inr_sqft?.source
+  return source === 'user_quoted' ? 'Quoted Rent' : 'Est. Rent'
 }
 
 function formatInr(amount) {
@@ -312,7 +310,7 @@ export default function ShortlistModal({
                     <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg border border-slate-800/80 bg-slate-900/60 px-3 py-2 text-[11px]">
                       <div>
                         <span className="block text-[10px] text-slate-500">
-                          Est. Rent
+                          {getRentSourceLabel(item)}
                         </span>
                         <span className="font-mono font-semibold text-slate-200">
                           ₹{Math.round(item.estimated_rent_mid)}/sq.ft
@@ -464,9 +462,14 @@ function ComparisonMatrixView({ comparisonData, onLoadSite }) {
           : 'None',
     },
     {
-      label: 'Est. Rent (₹/sq.ft/mo)',
+      label: 'Rent Est. / Quoted (₹/sq.ft/mo)',
       winners: new Set([winners.lowest_rent_id]),
-      render: (s) => `₹${Math.round(s.estimated_rent_mid)}/sq.ft/mo`,
+      render: (s) =>
+        `${
+          s.site_analysis?.scoring?.estimated_rent_inr_sqft?.source === 'user_quoted'
+            ? 'Quoted'
+            : 'Est.'
+        } ₹${Math.round(s.estimated_rent_mid)}/sq.ft/mo`,
     },
     {
       label: 'Break-Even Orders/Day',

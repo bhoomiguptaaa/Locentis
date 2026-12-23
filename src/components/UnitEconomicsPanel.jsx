@@ -19,44 +19,7 @@ import {
   YAxis,
 } from 'recharts'
 import { simulateUnitEconomics } from '../services/spatialApi.js'
-
-const CATEGORY_PRESETS = {
-  cafe_fnb: {
-    area_sqft: 850,
-    avg_ticket_inr: 320,
-    gross_margin_pct: 65,
-    monthly_fixed_opex_inr: 165000,
-    setup_capex_inr: 2200000,
-  },
-  retail: {
-    area_sqft: 1000,
-    avg_ticket_inr: 1450,
-    gross_margin_pct: 48,
-    monthly_fixed_opex_inr: 145000,
-    setup_capex_inr: 2400000,
-  },
-  tech_coworking: {
-    area_sqft: 3200,
-    avg_ticket_inr: 650,
-    gross_margin_pct: 72,
-    monthly_fixed_opex_inr: 260000,
-    setup_capex_inr: 4200000,
-  },
-  health_wellness: {
-    area_sqft: 1400,
-    avg_ticket_inr: 950,
-    gross_margin_pct: 68,
-    monthly_fixed_opex_inr: 185000,
-    setup_capex_inr: 3100000,
-  },
-  quick_commerce: {
-    area_sqft: 1600,
-    avg_ticket_inr: 420,
-    gross_margin_pct: 28,
-    monthly_fixed_opex_inr: 230000,
-    setup_capex_inr: 2600000,
-  },
-}
+import { CATEGORY_ECONOMICS_PRESETS } from '../constants/categories.js'
 
 const VERDICT_META = {
   VIABLE: {
@@ -118,9 +81,11 @@ function formatShortInrAxis(value) {
 
 function buildSiteBenchmarkInputs(siteAnalysis) {
   const category = siteAnalysis?.business_category || 'cafe_fnb'
-  const preset = CATEGORY_PRESETS[category] || CATEGORY_PRESETS.cafe_fnb
+  const preset =
+    CATEGORY_ECONOMICS_PRESETS[category] || CATEGORY_ECONOMICS_PRESETS.cafe_fnb
+  const rentEstimate = siteAnalysis?.scoring?.estimated_rent_inr_sqft
   const benchmarkRent =
-    siteAnalysis?.scoring?.estimated_rent_inr_sqft?.mid || 115
+    rentEstimate?.effective_rent_inr_sqft ?? rentEstimate?.mid ?? 115
 
   return {
     rent_per_sqft_inr: benchmarkRent,
@@ -142,6 +107,7 @@ export default function UnitEconomicsPanel({
   siteAnalysis,
   isAnalyzingSite = false,
   onSimulationUpdated,
+  onApplyUserRent,
 }) {
   const [inputs, setInputs] = useState(() =>
     buildSiteBenchmarkInputs(siteAnalysis),
@@ -152,6 +118,11 @@ export default function UnitEconomicsPanel({
   useEffect(() => {
     onSimulationUpdatedRef.current = onSimulationUpdated
   }, [onSimulationUpdated])
+
+  const rentEstimate = siteAnalysis?.scoring?.estimated_rent_inr_sqft
+  const effectiveRent =
+    rentEstimate?.effective_rent_inr_sqft ?? rentEstimate?.mid ?? null
+  const rentSource = rentEstimate?.source || 'model_estimate'
 
   const subScores = siteAnalysis?.scoring?.factor_breakdown?.sub_scores
   const viabilityScore = siteAnalysis?.scoring?.viability_score ?? 65
@@ -363,6 +334,32 @@ export default function UnitEconomicsPanel({
                 }
                 className="h-1.5 w-full cursor-pointer accent-emerald-400"
               />
+              {cfg.key === 'rent_per_sqft_inr' && (
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
+                  <span
+                    className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                      rentSource === 'user_quoted'
+                        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                        : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                    }`}
+                  >
+                    {rentSource === 'user_quoted' ? 'Quoted Rent' : 'Model Estimate'}
+                  </span>
+                  {onApplyUserRent &&
+                    effectiveRent != null &&
+                    inputs.rent_per_sqft_inr !== effectiveRent && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onApplyUserRent(inputs.rent_per_sqft_inr)
+                        }
+                        className="inline-flex cursor-pointer items-center rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300 transition hover:bg-emerald-500/20"
+                      >
+                        Apply to Site Score &amp; AI
+                      </button>
+                    )}
+                </div>
+              )}
             </label>
           ))}
         </div>

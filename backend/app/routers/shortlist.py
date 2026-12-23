@@ -49,12 +49,16 @@ def create_shortlisted_site(payload: SaveSiteRequest) -> SavedSiteDetail:
     unit_economics = payload.unit_economics
     if unit_economics is None:
         sub_scores = payload.site_analysis.scoring.factor_breakdown.sub_scores
+        rent_estimate = payload.site_analysis.scoring.estimated_rent_inr_sqft
+        effective_rent = (
+            rent_estimate.effective_rent_inr_sqft
+            if rent_estimate.effective_rent_inr_sqft is not None
+            else rent_estimate.mid
+        )
         unit_economics = simulate_unit_economics(
             UnitEconomicsRequest(
                 business_category=payload.site_analysis.business_category,
-                rent_per_sqft_inr=float(
-                    payload.site_analysis.scoring.estimated_rent_inr_sqft.mid
-                ),
+                rent_per_sqft_inr=float(effective_rent),
                 viability_score=payload.site_analysis.scoring.viability_score,
                 demand_pull=sub_scores.demand_pull,
                 competitive_headroom=sub_scores.competitive_headroom,
