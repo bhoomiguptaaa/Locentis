@@ -85,7 +85,7 @@ def resolve_relevant_osm_type(tags: Dict[str, Any]) -> Optional[str]:
         raw_val = tags.get(key)
         if isinstance(raw_val, str):
             cleaned = raw_val.strip()
-            if cleaned in valid_values:
+            if cleaned and ("*" in valid_values or cleaned in valid_values):
                 return f"{key}:{cleaned}"
     return None
 

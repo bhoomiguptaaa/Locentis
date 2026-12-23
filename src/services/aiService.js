@@ -5,6 +5,8 @@
  * POIs and LVI scores, with a graceful offline fallback when the backend is down.
  */
 
+import { CATEGORY_LABELS } from '../constants/categories.js'
+
 const API_BASE = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') || ''
 
 export class AiRateLimitError extends Error {
@@ -51,14 +53,6 @@ async function throwIfRateLimited(response) {
   const message =
     detail || `Rate limit reached — retry in ${retryAfterSeconds}s.`
   throw new AiRateLimitError(message, retryAfterSeconds)
-}
-
-const CATEGORY_LABELS = {
-  cafe_fnb: 'Cafes & F&B',
-  retail: 'Retail',
-  tech_coworking: 'Tech & Coworking',
-  health_wellness: 'Health & Wellness',
-  quick_commerce: 'Quick Commerce',
 }
 
 /**

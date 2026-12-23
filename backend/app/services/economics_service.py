@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from typing import Dict, List, Tuple
 
 from app.models.schemas import (
@@ -35,6 +37,14 @@ CATEGORY_ECONOMICS_DEFAULTS: Dict[str, Dict[str, float]] = {
         "monthly_fixed_opex_inr": 165000.0,
         "setup_capex_inr": 2200000.0,
         "base_daily_orders_baseline": 95.0,
+    },
+    "cloud_kitchen": {
+        "area_sqft": 350,
+        "avg_ticket_inr": 340.0,
+        "gross_margin_pct": 58.0,
+        "monthly_fixed_opex_inr": 115000.0,
+        "setup_capex_inr": 650000.0,
+        "base_daily_orders_baseline": 110.0,
     },
     "retail": {
         "area_sqft": 1000,

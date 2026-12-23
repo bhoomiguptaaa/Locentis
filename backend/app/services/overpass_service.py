@@ -45,6 +45,21 @@ CATEGORY_TAG_SPECS: Dict[str, Dict[str, Tuple[TagRule, ...]]] = {
             ("leisure", {"park", "fitness_centre"}),
         ),
     },
+    "cloud_kitchen": {
+        "competitors": (
+            ("amenity", {"fast_food", "restaurant", "cafe", "food_court"}),
+        ),
+        "demand_anchors": (
+            ("building", {"apartments", "residential", "dormitory", "commercial"}),
+            ("landuse", {"residential", "commercial"}),
+            ("amenity", {"university", "college", "hospital"}),
+            ("office", {"*"}),
+        ),
+        "complementary": (
+            ("shop", {"supermarket", "convenience", "greengrocer"}),
+            ("amenity", {"marketplace", "fuel"}),
+        ),
+    },
     "retail": {
         "competitors": (
             (
@@ -138,14 +153,20 @@ def build_overpass_query(
 ) -> str:
     """Build a single Overpass QL union query covering competitors, anchors, and complementary POIs."""
     spec = CATEGORY_TAG_SPECS[business_category]
+    anchor_rules = spec.get("demand_anchors", DEMAND_ANCHOR_RULES)
     combined_rules = _merge_tag_rules(
-        list(spec["competitors"]) + list(DEMAND_ANCHOR_RULES) + list(spec["complementary"])
+        list(spec["competitors"]) + list(anchor_rules) + list(spec["complementary"])
     )
 
     clauses = []
     for tag_key, tag_values in sorted(combined_rules.items()):
-        regex = "|".join(sorted(tag_values))
-        clauses.append(f'  nwr["{tag_key}"~"^({regex})$"](around:{radius_m},{lat},{lng});')
+        if "*" in tag_values:
+            clauses.append(f'  nwr["{tag_key}"](around:{radius_m},{lat},{lng});')
+        else:
+            regex = "|".join(sorted(tag_values))
+            clauses.append(
+                f'  nwr["{tag_key}"~"^({regex})$"](around:{radius_m},{lat},{lng});'
+            )
 
     body = "\n".join(clauses)
     return f"[out:json][timeout:12];\n(\n{body}\n);\nout center tags;"
@@ -154,8 +175,10 @@ def build_overpass_query(
 def _matches_rules(tags: Dict[str, Any], rules: Tuple[TagRule, ...]) -> Optional[str]:
     for key, valid_values in rules:
         raw_value = tags.get(key)
-        if isinstance(raw_value, str) and raw_value in valid_values:
-            return f"{key}:{raw_value}"
+        if isinstance(raw_value, str):
+            cleaned = raw_value.strip()
+            if cleaned and ("*" in valid_values or cleaned in valid_values):
+                return f"{key}:{cleaned}"
     return None
 
 
@@ -165,12 +188,13 @@ def classify_osm_tags(
 ) -> Optional[Tuple[str, str]]:
     """Classify an OSM tag dictionary into (bucket, osm_type) prioritizing competitors."""
     spec = CATEGORY_TAG_SPECS[business_category]
+    anchor_rules = spec.get("demand_anchors", DEMAND_ANCHOR_RULES)
 
     comp_match = _matches_rules(tags, spec["competitors"])
     if comp_match:
         return ("competitors", comp_match)
 
-    anchor_match = _matches_rules(tags, DEMAND_ANCHOR_RULES)
+    anchor_match = _matches_rules(tags, anchor_rules)
     if anchor_match:
         return ("demand_anchors", anchor_match)
 

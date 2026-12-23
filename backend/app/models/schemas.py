@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from typing import Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -12,6 +12,7 @@ INDIA_LNG_MAX = 97.5
 
 BusinessCategory = Literal[
     "cafe_fnb",
+    "cloud_kitchen",
     "retail",
     "tech_coworking",
     "health_wellness",
@@ -24,6 +25,21 @@ ConfidenceLevel = Literal["high", "medium", "low"]
 AiSource = Literal["live-gemini", "deterministic-analyst"]
 RentHealth = Literal["healthy", "tight", "high_risk"]
 FinancialVerdict = Literal["VIABLE", "MARGINAL", "HIGH_RENT_RISK"]
+CategoryMode = Literal["walk_in", "delivery"]
+ServiceMode = Literal["walk_in", "delivery"]
+ClusterState = Literal["underserved", "emerging_cluster", "optimal_hub", "oversaturated"]
+DensityTier = Literal["very_high", "high", "moderate", "low"]
+
+
+class CatchmentInfo(BaseModel):
+    """Catchment geometry metadata for geodesic walk-in radius or delivery isochrone."""
+
+    mode: ServiceMode
+    radius_m: int
+    travel_time_min: Optional[int] = None
+    provider: str
+    area_sqkm: float
+    polygon: Optional[Dict[str, Any]] = None
 
 
 class SiteScanRequest(BaseModel):
@@ -44,6 +60,16 @@ class SiteScanRequest(BaseModel):
     city_name: Optional[str] = Field(
         default=None,
         description="Optional Indian city context label",
+    )
+    service_mode: ServiceMode = Field(
+        default="walk_in",
+        description="Catchment model: circular 'walk_in' radius or road-network 'delivery' isochrone",
+    )
+    travel_time_min: int = Field(
+        default=15,
+        ge=5,
+        le=30,
+        description="Delivery travel-time isochrone minutes (5 to 30)",
     )
 
     @model_validator(mode="after")
@@ -120,6 +146,7 @@ class SiteAnalyzeRequest(SiteScanRequest):
     """Request payload for scanning and scoring an Indian site pin."""
 
     weights: Optional[ScoringWeights] = None
+    user_rent_inr_sqft: Optional[float] = Field(default=None, gt=0, le=5000)
 
 
 class SiteRescoreRequest(SiteScanRequest):
@@ -127,6 +154,7 @@ class SiteRescoreRequest(SiteScanRequest):
 
     weights: ScoringWeights
     pois: Optional[POIBuckets] = None
+    user_rent_inr_sqft: Optional[float] = Field(default=None, gt=0, le=5000)
 
 
 class SubScores(BaseModel):
@@ -168,7 +196,7 @@ class QuadrantMetrics(BaseModel):
 
 
 class RentEstimate(BaseModel):
-    """Model-derived Indian commercial rent benchmark range in INR/sq.ft/mo."""
+    """Model-derived Indian commercial rent benchmark range or user-quoted rent in INR/sq.ft/mo."""
 
     min: int
     mid: int
@@ -177,6 +205,104 @@ class RentEstimate(BaseModel):
     unit: str = "₹/sq.ft/mo"
     city_tier: str
     is_model_estimate: bool = True
+    source: Literal["model_estimate", "user_quoted"] = "model_estimate"
+    user_quoted_inr_sqft: Optional[float] = None
+    effective_rent_inr_sqft: float
+    delta_vs_estimate_pct: Optional[float] = None
+    disclaimer: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _apply_rent_defaults(cls, data: Any) -> Any:
+        """Backfill effective rent/source/disclaimer for legacy payloads."""
+        if not isinstance(data, dict):
+            return data
+        payload = dict(data)
+        mid = payload.get("mid")
+        quoted = payload.get("user_quoted_inr_sqft")
+        source = payload.get("source") or (
+            "user_quoted" if quoted is not None else "model_estimate"
+        )
+        payload["source"] = source
+        if payload.get("effective_rent_inr_sqft") is None:
+            payload["effective_rent_inr_sqft"] = (
+                float(quoted) if quoted is not None else float(mid)
+            )
+        if not payload.get("disclaimer"):
+            if source == "user_quoted" and quoted is not None and mid is not None:
+                payload["disclaimer"] = (
+                    f"Using your quoted rent (₹{float(quoted):g}/sq.ft/mo) vs. "
+                    f"₹{int(mid)}/sq.ft/mo model estimate."
+                )
+            else:
+                payload["disclaimer"] = (
+                    "Model estimate only — enter your actual quoted rent for accurate ROI."
+                )
+        if source == "user_quoted" and payload.get("delta_vs_estimate_pct") is None and quoted and mid:
+            payload["delta_vs_estimate_pct"] = round(
+                ((float(quoted) - float(mid)) / float(mid)) * 100.0, 1
+            )
+        if source == "user_quoted":
+            payload.setdefault("is_model_estimate", False)
+        return payload
+
+
+class DecayLambdas(BaseModel):
+    """Category-specific exponential distance-decay rates."""
+
+    demand: float
+    competition: float
+    synergy: float
+
+
+class AgglomerationConfig(BaseModel):
+    """Category clustering lift and hyper-local cannibalization settings."""
+
+    sweet_spot_min: int
+    sweet_spot_max: int
+    max_demand_lift: float
+    cannibalization_radius_m: float
+    cannibalization_per_poi: float
+    max_cannibalization_penalty: float
+
+
+class CategoryProfileSummary(BaseModel):
+    """Public metadata describing the scoring profile applied to a site."""
+
+    category: BusinessCategory
+    label: str
+    default_mode: CategoryMode
+    decay_lambdas: DecayLambdas
+    default_weights: ScoringWeights
+
+
+class CategoryProfileDetail(CategoryProfileSummary):
+    """Complete category scoring profile returned by GET /api/v1/spatial/category-profiles."""
+
+    agglomeration: AgglomerationConfig
+    rent_tier_factor: float
+    population_demand_share: float = 0.20
+
+
+class PopulationMetrics(BaseModel):
+    """Catchment residential population & density derived from WorldPop or urban baseline."""
+
+    estimated_population: int
+    density_per_sqkm: int
+    density_tier: DensityTier
+    cells_sampled: int
+    dataset_year: int = 2020
+    source: str
+
+
+class ClusterDynamics(BaseModel):
+    """Explainable peer clustering vs. saturation metrics for a scanned catchment."""
+
+    cluster_state: ClusterState
+    competitor_count: int
+    agglomeration_bonus: float
+    cannibalization_penalty: float
+    explanation: str
 
 
 class ScoringResult(BaseModel):
@@ -191,6 +317,9 @@ class ScoringResult(BaseModel):
     recommended_micro_direction: CompassQuadrant
     micro_direction_rationale: str
     estimated_rent_inr_sqft: RentEstimate
+    category_profile: CategoryProfileSummary
+    cluster_dynamics: ClusterDynamics
+    population: Optional[PopulationMetrics] = None
 
 
 class SiteScanResponse(BaseModel):
@@ -203,6 +332,7 @@ class SiteScanResponse(BaseModel):
     data_source: str
     counts: POICounts
     pois: POIBuckets
+    catchment: Optional[CatchmentInfo] = None
 
 
 class SiteAnalyzeResponse(SiteScanResponse):
@@ -230,6 +360,7 @@ class PilotCityCoverage(BaseModel):
     name: str
     state: str
     ingested_poi_count: int
+    worldpop_cells: int = 0
     geofabrik_url: str
     ready: bool
 

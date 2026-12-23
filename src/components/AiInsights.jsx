@@ -20,14 +20,7 @@ import {
   fetchAiStatus,
   generateInvestmentMemo,
 } from '../services/aiService.js'
-
-const CATEGORY_LABELS = {
-  cafe_fnb: 'Cafes & F&B',
-  retail: 'Retail',
-  tech_coworking: 'Tech & Coworking',
-  health_wellness: 'Health & Wellness',
-  quick_commerce: 'Quick Commerce',
-}
+import { CATEGORY_LABELS } from '../constants/categories.js'
 
 const STARTER_CHIPS = [
   'Which nearby competitors pose the biggest threat?',

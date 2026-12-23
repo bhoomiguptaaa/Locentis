@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import sys
 from pathlib import Path
 
@@ -12,7 +14,11 @@ if str(BACKEND_ROOT) not in sys.path:
 from app.main import app  # noqa: E402
 from app.models.schemas import ScoringWeights  # noqa: E402
 from app.services import overpass_service  # noqa: E402
-from app.services.scoring_service import score_site  # noqa: E402
+from app.services.overpass_service import (  # noqa: E402
+    build_overpass_query,
+    classify_osm_tags,
+)
+from app.services.scoring_service import CATEGORY_PROFILES, score_site  # noqa: E402
 
 
 def _make_poi(
@@ -400,3 +406,233 @@ def test_analyze_and_rescore_endpoints_with_mocked_overpass(
     assert rescored["cache_hit"] is True
     assert rescored["data_source"] == "sqlite-cache"
     assert rescored["scoring"]["viability_score"] != data["scoring"]["viability_score"]
+
+
+def test_all_categories_have_distinct_profiles_and_endpoint(isolated_client: TestClient):
+    resp = isolated_client.get("/api/v1/spatial/category-profiles")
+    assert resp.status_code == 200
+    profiles = resp.json()
+
+    expected_categories = {
+        "cafe_fnb",
+        "cloud_kitchen",
+        "retail",
+        "tech_coworking",
+        "health_wellness",
+        "quick_commerce",
+    }
+    assert set(profiles.keys()) == expected_categories
+
+    weight_tuples = set()
+    decay_tuples = set()
+    for cat in expected_categories:
+        profile = profiles[cat]
+        w = profile["default_weights"]
+        weight_sum = w["demand"] + w["competition"] + w["synergy"] + w["accessibility"]
+        assert abs(weight_sum - 1.0) < 1e-6
+        weight_tuples.add((w["demand"], w["competition"], w["synergy"], w["accessibility"]))
+        d = profile["decay_lambdas"]
+        decay_tuples.add((d["demand"], d["competition"], d["synergy"]))
+
+    assert len(weight_tuples) == len(expected_categories)
+    assert len(decay_tuples) == len(expected_categories)
+    assert profiles["cafe_fnb"]["default_mode"] == "walk_in"
+    assert profiles["cloud_kitchen"]["default_mode"] == "delivery"
+    assert profiles["cloud_kitchen"]["rent_tier_factor"] < 0.7
+
+
+def test_cafe_fnb_agglomeration_optimal_hub_vs_oversaturated():
+    origin_lat, origin_lng = 26.8467, 80.9462
+    anchors = [
+        _make_poi(
+            "node/a1",
+            "Hazratganj Metro",
+            "demand_anchors",
+            "railway:station",
+            26.8495,
+            80.9465,
+            310.0,
+        ),
+        _make_poi(
+            "node/a2",
+            "Sahara Ganj Mall",
+            "demand_anchors",
+            "shop:mall",
+            26.8518,
+            80.9450,
+            550.0,
+        ),
+    ]
+
+    moderate_cafes = [
+        _make_poi(
+            f"node/c{i}",
+            f"Cluster Cafe {i}",
+            "competitors",
+            "amenity:cafe",
+            26.8485 + i * 0.0005,
+            80.9475,
+            260.0 + i * 45.0,
+        )
+        for i in range(6)
+    ]
+    oversaturated_cafes = [
+        _make_poi(
+            f"node/o{i}",
+            f"Saturated Cafe {i}",
+            "competitors",
+            "amenity:cafe",
+            26.8470 + (i % 9) * 0.0004,
+            80.9465 + (i // 9) * 0.0004,
+            120.0 + (i % 15) * 40.0,
+        )
+        for i in range(45)
+    ]
+
+    moderate_res = score_site(
+        lat=origin_lat,
+        lng=origin_lng,
+        radius_m=1000,
+        business_category="cafe_fnb",
+        pois={
+            "competitors": moderate_cafes,
+            "demand_anchors": anchors,
+            "complementary": [],
+        },
+        city_name="Lucknow",
+    )
+    saturated_res = score_site(
+        lat=origin_lat,
+        lng=origin_lng,
+        radius_m=1000,
+        business_category="cafe_fnb",
+        pois={
+            "competitors": oversaturated_cafes,
+            "demand_anchors": anchors,
+            "complementary": [],
+        },
+        city_name="Lucknow",
+    )
+
+    assert moderate_res.cluster_dynamics.cluster_state == "optimal_hub"
+    assert moderate_res.cluster_dynamics.agglomeration_bonus > 0.0
+    assert saturated_res.cluster_dynamics.cluster_state == "oversaturated"
+    assert saturated_res.cluster_dynamics.agglomeration_bonus == 0.0
+    assert "SATURATED_CATCHMENT" in saturated_res.risk_flags
+    assert saturated_res.factor_breakdown.sub_scores.competitive_headroom < 20.0
+
+
+def test_cafe_vs_cloud_kitchen_on_exact_same_pin():
+    # Exact same POI dataset evaluated for cafe_fnb vs cloud_kitchen in Jaipur
+    shared_pois = {
+        "competitors": [
+            _make_poi(
+                f"node/r{i}",
+                f"Peer Kitchen {i}",
+                "competitors",
+                "amenity:restaurant",
+                26.9060 + i * 0.0008,
+                75.8020,
+                320.0 + i * 90.0,
+            )
+            for i in range(6)
+        ],
+        "demand_anchors": [
+            _make_poi(
+                "node/d1",
+                "Ashok Marg Apartments",
+                "demand_anchors",
+                "building:apartments",
+                26.9080,
+                75.8050,
+                720.0,
+            ),
+            _make_poi(
+                "node/d2",
+                "C-Scheme IT Towers",
+                "demand_anchors",
+                "office:it",
+                26.9120,
+                75.7960,
+                780.0,
+            ),
+            _make_poi(
+                "node/d3",
+                "SMS Hospital",
+                "demand_anchors",
+                "amenity:hospital",
+                26.8993,
+                75.8152,
+                840.0,
+            ),
+        ],
+        "complementary": [
+            _make_poi(
+                "node/s1",
+                "Fresh Mart",
+                "complementary",
+                "shop:supermarket",
+                26.9050,
+                75.8010,
+                400.0,
+            )
+        ],
+    }
+
+    cafe_res = score_site(
+        lat=26.9056,
+        lng=75.8023,
+        radius_m=1000,
+        business_category="cafe_fnb",
+        pois=shared_pois,
+        city_name="Jaipur",
+    )
+    kitchen_res = score_site(
+        lat=26.9056,
+        lng=75.8023,
+        radius_m=1000,
+        business_category="cloud_kitchen",
+        pois=shared_pois,
+        city_name="Jaipur",
+    )
+
+    assert cafe_res.viability_score != kitchen_res.viability_score
+    assert (
+        cafe_res.factor_breakdown.normalized_weights
+        != kitchen_res.factor_breakdown.normalized_weights
+    )
+    assert cafe_res.cluster_dynamics.agglomeration_bonus > 0.0
+    assert kitchen_res.cluster_dynamics.agglomeration_bonus == 0.0
+    assert (
+        kitchen_res.estimated_rent_inr_sqft.mid
+        < cafe_res.estimated_rent_inr_sqft.mid
+    )
+    assert cafe_res.cluster_dynamics.explanation != kitchen_res.cluster_dynamics.explanation
+
+    # Verify cloud_kitchen Overpass query & classification handle apartments, office=*, commercial
+    ck_query = build_overpass_query(26.9056, 75.8023, 1000, "cloud_kitchen")
+    assert 'nwr["office"]' in ck_query
+    assert classify_osm_tags({"amenity": "food_court"}, "cloud_kitchen") == (
+        "competitors",
+        "amenity:food_court",
+    )
+    assert classify_osm_tags({"office": "consulting"}, "cloud_kitchen") == (
+        "demand_anchors",
+        "office:consulting",
+    )
+    assert classify_osm_tags({"building": "dormitory"}, "cloud_kitchen") == (
+        "demand_anchors",
+        "building:dormitory",
+    )
+    assert classify_osm_tags({"amenity": "fuel"}, "cloud_kitchen") == (
+        "complementary",
+        "amenity:fuel",
+    )
+    assert set(CATEGORY_PROFILES.keys()) == {
+        "cafe_fnb",
+        "cloud_kitchen",
+        "retail",
+        "tech_coworking",
+        "health_wellness",
+        "quick_commerce",
+    }
