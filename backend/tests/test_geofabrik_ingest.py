@@ -15,6 +15,7 @@ from app import main as app_main  # noqa: E402
 from app.db import postgis_store  # noqa: E402
 from app.main import app  # noqa: E402
 from app.routers import spatial as spatial_router  # noqa: E402
+from app.services import worldpop_service  # noqa: E402
 from app.services.pilot_cities import (  # noqa: E402
     PILOT_CITIES,
     get_pilot_city_for_coords,
@@ -199,6 +200,15 @@ def test_postgis_first_analyze_never_calls_overpass_and_is_deterministic(
     monkeypatch.setattr(app_main, "init_postgis_pool", lambda *a, **kw: _StubPool())
     monkeypatch.setattr(spatial_router, "is_postgis_enabled", lambda: True)
     monkeypatch.setattr(spatial_router, "query_postgis_pois", lambda **_kw: sample_pg_pois)
+    monkeypatch.setattr(
+        worldpop_service,
+        "query_worldpop_in_radius",
+        lambda **_kw: {
+            "total_population": 54000.0,
+            "sampled_area_sqkm": 3.0,
+            "cells_sampled": 3,
+        },
+    )
     monkeypatch.setattr(spatial_router, "fetch_spatial_pois", fail_if_overpass_called)
 
     payload = {
@@ -300,6 +310,11 @@ def test_spatial_coverage_endpoint_sqlite_and_postgis(
         "get_ingested_city_stats",
         lambda: {"lucknow": 40, "jaipur": 40},
     )
+    monkeypatch.setattr(
+        spatial_router,
+        "get_worldpop_city_stats",
+        lambda: {"lucknow": 48, "jaipur": 48},
+    )
 
     with TestClient(app) as client:
         pg_cov = client.get("/api/v1/spatial/coverage")
@@ -308,4 +323,7 @@ def test_spatial_coverage_endpoint_sqlite_and_postgis(
     pg_data = pg_cov.json()
     assert pg_data["storage_backend"] == "postgis"
     assert pg_data["postgis_enabled"] is True
-    assert all(c["ready"] is True and c["ingested_poi_count"] == 40 for c in pg_data["pilot_cities"])
+    assert all(
+        c["ready"] is True and c["ingested_poi_count"] == 40 and c["worldpop_cells"] == 48
+        for c in pg_data["pilot_cities"]
+    )

@@ -172,6 +172,21 @@ def init_postgis_schema(pool: Optional[ConnectionPool] = None) -> None:
         );
         """,
         "CREATE INDEX IF NOT EXISTS idx_saved_sites_created ON saved_sites (created_at DESC);",
+        """
+        CREATE TABLE IF NOT EXISTS worldpop_cells (
+            cell_id TEXT PRIMARY KEY,
+            city_slug TEXT NOT NULL,
+            lat DOUBLE PRECISION NOT NULL,
+            lng DOUBLE PRECISION NOT NULL,
+            geom GEOGRAPHY(Point, 4326) NOT NULL,
+            population DOUBLE PRECISION NOT NULL,
+            cell_area_sqkm DOUBLE PRECISION NOT NULL DEFAULT 1.0,
+            dataset_year INTEGER NOT NULL DEFAULT 2020,
+            source TEXT NOT NULL DEFAULT 'worldpop-ind-1km'
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_worldpop_cells_geom ON worldpop_cells USING GIST (geom);",
+        "CREATE INDEX IF NOT EXISTS idx_worldpop_cells_city_slug ON worldpop_cells (city_slug);",
     )
 
     with target_pool.connection() as conn:
@@ -325,6 +340,47 @@ def _extract_row_tags(row: Dict[str, Any]) -> Dict[str, Any]:
     return tags
 
 
+def _classify_postgis_rows(
+    rows: List[Dict[str, Any]],
+    business_category: str,
+) -> Dict[str, List[Dict[str, Any]]]:
+    buckets: Dict[str, List[Dict[str, Any]]] = {
+        "competitors": [],
+        "demand_anchors": [],
+        "complementary": [],
+    }
+    for row in rows:
+        tags = _extract_row_tags(row)
+        classification = classify_osm_tags(tags, business_category)
+        if classification is None:
+            continue
+
+        bucket, resolved_osm_type = classification
+        raw_name = row.get("name")
+        name = (
+            raw_name.strip()
+            if isinstance(raw_name, str) and raw_name.strip()
+            else resolve_poi_name(tags, resolved_osm_type)
+        )
+        poi_id = str(row["osm_id"])
+        buckets[bucket].append(
+            {
+                "id": poi_id,
+                "name": name,
+                "bucket": bucket,
+                "osm_type": resolved_osm_type,
+                "lat": round(float(row["lat"]), 6),
+                "lng": round(float(row["lng"]), 6),
+                "distance_m": round(float(row["distance_m"]), 1),
+            }
+        )
+
+    for items in buckets.values():
+        items.sort(key=lambda poi: (poi["distance_m"], poi["id"]))
+
+    return buckets
+
+
 def query_postgis_pois(
     lat: float,
     lng: float,
@@ -374,41 +430,58 @@ def query_postgis_pois(
     if not rows:
         return None
 
-    buckets: Dict[str, List[Dict[str, Any]]] = {
-        "competitors": [],
-        "demand_anchors": [],
-        "complementary": [],
-    }
-    for row in rows:
-        tags = _extract_row_tags(row)
-        classification = classify_osm_tags(tags, business_category)
-        if classification is None:
-            continue
+    return _classify_postgis_rows(rows, business_category)
 
-        bucket, resolved_osm_type = classification
-        raw_name = row.get("name")
-        name = (
-            raw_name.strip()
-            if isinstance(raw_name, str) and raw_name.strip()
-            else resolve_poi_name(tags, resolved_osm_type)
+
+def query_postgis_pois_in_polygon(
+    lat: float,
+    lng: float,
+    polygon_geojson: Dict[str, Any],
+    business_category: str,
+) -> Optional[Dict[str, List[Dict[str, Any]]]]:
+    """Query ingested osm_pois inside a GeoJSON polygon via PostGIS ST_Covers."""
+    if business_category not in CATEGORY_TAG_SPECS:
+        raise ValueError(f"Unsupported business_category: {business_category}")
+
+    sql = """
+        SELECT
+            osm_id,
+            name,
+            osm_type,
+            amenity,
+            shop,
+            office,
+            railway,
+            public_transport,
+            highway,
+            leisure,
+            landuse,
+            tags_json,
+            lat,
+            lng,
+            ST_Distance(
+                geom,
+                ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography
+            ) AS distance_m
+        FROM osm_pois
+        WHERE ST_Covers(
+            ST_SetSRID(ST_GeomFromGeoJSON(%s), 4326)::geography,
+            geom
         )
-        poi_id = str(row["osm_id"])
-        buckets[bucket].append(
-            {
-                "id": poi_id,
-                "name": name,
-                "bucket": bucket,
-                "osm_type": resolved_osm_type,
-                "lat": round(float(row["lat"]), 6),
-                "lng": round(float(row["lng"]), 6),
-                "distance_m": round(float(row["distance_m"]), 1),
-            }
-        )
+        ORDER BY distance_m ASC, osm_id ASC;
+    """
+    params = (float(lng), float(lat), json.dumps(polygon_geojson))
 
-    for items in buckets.values():
-        items.sort(key=lambda poi: (poi["distance_m"], poi["id"]))
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            rows = cur.fetchall()
 
-    return buckets
+    if not rows:
+        return None
+
+    return _classify_postgis_rows(rows, business_category)
 
 
 def get_ingested_city_stats() -> Dict[str, int]:
@@ -444,6 +517,138 @@ def has_ingested_city(city_slug: str) -> bool:
             )
             row = cur.fetchone()
     return row is not None
+
+
+def upsert_worldpop_cells(records: Sequence[Dict[str, Any]]) -> int:
+    """Bulk-upsert ~1km WorldPop population grid cells into PostgreSQL/PostGIS."""
+    if not records:
+        return 0
+
+    rows = [
+        (
+            str(rec["cell_id"]),
+            str(rec["city_slug"]).strip().lower(),
+            float(rec["lat"]),
+            float(rec["lng"]),
+            float(rec["lng"]),
+            float(rec["lat"]),
+            float(rec["population"]),
+            float(rec.get("cell_area_sqkm", 1.0)),
+            int(rec.get("dataset_year", 2020)),
+            str(rec.get("source", "worldpop-ind-1km")).strip(),
+        )
+        for rec in records
+    ]
+
+    sql = """
+        INSERT INTO worldpop_cells (
+            cell_id,
+            city_slug,
+            lat,
+            lng,
+            geom,
+            population,
+            cell_area_sqkm,
+            dataset_year,
+            source
+        )
+        VALUES (
+            %s, %s, %s, %s,
+            ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography,
+            %s, %s, %s, %s
+        )
+        ON CONFLICT (cell_id) DO UPDATE SET
+            city_slug = EXCLUDED.city_slug,
+            lat = EXCLUDED.lat,
+            lng = EXCLUDED.lng,
+            geom = EXCLUDED.geom,
+            population = EXCLUDED.population,
+            cell_area_sqkm = EXCLUDED.cell_area_sqkm,
+            dataset_year = EXCLUDED.dataset_year,
+            source = EXCLUDED.source;
+    """
+
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.executemany(sql, rows)
+        conn.commit()
+    return len(rows)
+
+
+def query_worldpop_in_radius(
+    lat: float,
+    lng: float,
+    radius_m: int,
+) -> Dict[str, Any]:
+    """Aggregate WorldPop population cells within radius_m using PostGIS ST_DWithin."""
+    sql = """
+        SELECT
+            COALESCE(SUM(population), 0.0) AS total_population,
+            COALESCE(SUM(cell_area_sqkm), 0.0) AS sampled_area_sqkm,
+            COUNT(*) AS cells_sampled
+        FROM worldpop_cells
+        WHERE ST_DWithin(
+            geom,
+            ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography,
+            %s
+        );
+    """
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (float(lng), float(lat), float(radius_m)))
+            row = cur.fetchone() or {}
+
+    return {
+        "total_population": float(row.get("total_population") or 0.0),
+        "sampled_area_sqkm": float(row.get("sampled_area_sqkm") or 0.0),
+        "cells_sampled": int(row.get("cells_sampled") or 0),
+    }
+
+
+def query_worldpop_in_polygon(polygon_geojson: Dict[str, Any]) -> Dict[str, Any]:
+    """Aggregate WorldPop population cells inside a GeoJSON polygon using ST_Covers."""
+    sql = """
+        SELECT
+            COALESCE(SUM(population), 0.0) AS total_population,
+            COALESCE(SUM(cell_area_sqkm), 0.0) AS sampled_area_sqkm,
+            COUNT(*) AS cells_sampled
+        FROM worldpop_cells
+        WHERE ST_Covers(
+            ST_SetSRID(ST_GeomFromGeoJSON(%s), 4326)::geography,
+            geom
+        );
+    """
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (json.dumps(polygon_geojson),))
+            row = cur.fetchone() or {}
+
+    return {
+        "total_population": float(row.get("total_population") or 0.0),
+        "sampled_area_sqkm": float(row.get("sampled_area_sqkm") or 0.0),
+        "cells_sampled": int(row.get("cells_sampled") or 0),
+    }
+
+
+def get_worldpop_city_stats() -> Dict[str, int]:
+    """Return {city_slug: cell_count} across ingested worldpop_cells rows."""
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT city_slug, COUNT(*) AS cell_count
+                FROM worldpop_cells
+                GROUP BY city_slug
+                ORDER BY city_slug ASC;
+                """
+            )
+            rows = cur.fetchall()
+
+    return {str(row["city_slug"]): int(row["cell_count"]) for row in rows}
 
 
 def get_pg_cached_scan(cache_key: str) -> Optional[Dict[str, Any]]:
@@ -549,7 +754,12 @@ def pg_save_site(
     created_at_dt = datetime.now(timezone.utc)
     created_at = created_at_dt.isoformat()
     city_name = (site_analysis.location.city_name or "Indian Market Site").strip()
-    estimated_rent_mid = float(site_analysis.scoring.estimated_rent_inr_sqft.mid)
+    rent_estimate = site_analysis.scoring.estimated_rent_inr_sqft
+    estimated_rent_mid = float(
+        rent_estimate.effective_rent_inr_sqft
+        if rent_estimate.effective_rent_inr_sqft is not None
+        else rent_estimate.mid
+    )
     break_even_orders_day = float(unit_economics.break_even_orders_per_day)
     payback_months = unit_economics.scenarios["base"].payback_months
 
