@@ -950,7 +950,7 @@ function LiveMapboxCanvas({
               </span>
             </div>
 
-            <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+            <div className="flex flex-wrap gap-1.5 pb-0.5">
               {cityData.hotspots.map((hotspot) => {
                 const isActive = focusedHotspot?.name === hotspot.name
                 return (
@@ -959,7 +959,7 @@ function LiveMapboxCanvas({
                     type="button"
                     onClick={() => onSelectHotspot?.(hotspot)}
                     aria-pressed={isActive}
-                    className={`flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition focus:ring-2 focus:ring-emerald-500/40 focus:outline-none ${
+                    className={`flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-xs transition focus:ring-2 focus:ring-emerald-500/40 focus:outline-none ${
                       isActive
                         ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200 ring-1 ring-emerald-500/30'
                         : 'border-slate-800 bg-slate-900/80 text-slate-300 hover:border-slate-700 hover:bg-slate-800/80 hover:text-slate-100'

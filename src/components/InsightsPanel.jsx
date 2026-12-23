@@ -236,7 +236,7 @@ export default function InsightsPanel({
       <div
         role="tablist"
         aria-label="Insights view selector"
-        className="grid grid-cols-2 gap-1 rounded-xl border border-slate-800 bg-slate-950/80 p-1 xl:grid-cols-4"
+        className="grid grid-cols-2 gap-1 rounded-xl border border-slate-800 bg-slate-950/80 p-1 2xl:grid-cols-4"
       >
         {TABS.map(({ id, label, icon: Icon }) => {
           const isActive = activeTab === id

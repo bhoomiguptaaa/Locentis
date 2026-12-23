@@ -155,6 +155,20 @@ export default function App() {
     cancelPendingScan()
     const requestId = scanRequestIdRef.current
 
+    const isSameCatchment =
+      siteAnalysis &&
+      Math.abs(siteAnalysis.location.lat - lat) < 1e-6 &&
+      Math.abs(siteAnalysis.location.lng - lng) < 1e-6 &&
+      siteAnalysis.business_category === category &&
+      (siteAnalysis.catchment?.mode || 'walk_in') === mode &&
+      siteAnalysis.radius_m === radius &&
+      (mode !== 'delivery' ||
+        siteAnalysis.catchment?.travel_time_min === travelMinutes)
+
+    if (!isSameCatchment) {
+      setSiteAnalysis(null)
+    }
+
     const controller = new AbortController()
     scanAbortRef.current = controller
     setIsAnalyzingSite(true)
@@ -363,7 +377,14 @@ export default function App() {
   }
 
   const triggerDebouncedRescore = (weightsToApply) => {
-    if (!targetCoords || !siteAnalysis?.pois) return
+    if (
+      !targetCoords ||
+      !siteAnalysis?.pois ||
+      siteAnalysis.business_category !== scanCategory ||
+      (siteAnalysis.catchment?.mode || 'walk_in') !== serviceMode
+    ) {
+      return
+    }
 
     cancelPendingRescore()
     rescoreTimerRef.current = setTimeout(async () => {
@@ -405,14 +426,22 @@ export default function App() {
 
   const applyUserRentNow = async (nextRent) => {
     setUserRentInrSqft(nextRent)
-    if (!targetCoords || !siteAnalysis?.pois) return
+    if (
+      !targetCoords ||
+      !siteAnalysis?.pois ||
+      siteAnalysis.business_category !== scanCategory ||
+      (siteAnalysis.catchment?.mode || 'walk_in') !== serviceMode
+    ) {
+      return
+    }
 
     cancelPendingRescore()
     const controller = new AbortController()
     rescoreAbortRef.current = controller
     const weightsForRescore =
       scoringWeights ||
-      siteAnalysis?.scoring?.category_profile?.default_weights ||
+      (siteAnalysis?.business_category === scanCategory &&
+        siteAnalysis?.scoring?.category_profile?.default_weights) ||
       categoryProfiles?.[scanCategory]?.default_weights ||
       FALLBACK_SCORING_WEIGHTS
 

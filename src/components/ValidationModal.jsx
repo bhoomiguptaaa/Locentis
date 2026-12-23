@@ -181,8 +181,8 @@ export default function ValidationModal({ isOpen, onClose }) {
     shortLabel:
       model.model_id === 'locentis_lvi'
         ? 'LVI'
-        : model.label.length > 16
-          ? `${model.label.slice(0, 15)}…`
+        : model.label.length > 29
+          ? `${model.label.slice(0, 28)}…`
           : model.label,
     roc_auc: typeof model.roc_auc === 'number' ? model.roc_auc : 0,
     isLvi: model.model_id === 'locentis_lvi',
@@ -422,7 +422,7 @@ export default function ValidationModal({ isOpen, onClose }) {
                     <BarChart
                       data={chartData}
                       layout="vertical"
-                      margin={{ top: 4, right: 24, bottom: 4, left: 12 }}
+                      margin={{ top: 20, right: 24, bottom: 4, left: 8 }}
                     >
                       <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                       <XAxis
@@ -435,7 +435,7 @@ export default function ValidationModal({ isOpen, onClose }) {
                       <YAxis
                         type="category"
                         dataKey="shortLabel"
-                        width={130}
+                        width={195}
                         tick={{ fill: '#cbd5e1', fontSize: 11 }}
                         stroke="#334155"
                       />
@@ -458,7 +458,7 @@ export default function ValidationModal({ isOpen, onClose }) {
                           value: 'Random (0.50)',
                           fill: '#fbbf24',
                           fontSize: 10,
-                          position: 'insideTopRight',
+                          position: 'top',
                         }}
                       />
                       <Bar dataKey="roc_auc" radius={[0, 4, 4, 0]} barSize={20}>
