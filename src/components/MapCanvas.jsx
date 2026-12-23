@@ -12,6 +12,7 @@ import {
   Navigation,
 } from 'lucide-react'
 import { getMapboxToken, hasMapboxToken } from '../services/mapService.js'
+import { BUSINESS_CATEGORIES } from '../constants/categories.js'
 
 const DEFAULT_CENTER = [78.9629, 22.5937]
 const DEFAULT_ZOOM = 4.2
@@ -20,18 +21,21 @@ const INDIA_MAX_BOUNDS = [
   [99.0, 38.5],
 ]
 
-const SCAN_CATEGORIES = [
-  { id: 'cafe_fnb', label: 'Cafes & F&B' },
-  { id: 'retail', label: 'Retail' },
-  { id: 'tech_coworking', label: 'Tech & Coworking' },
-  { id: 'health_wellness', label: 'Health & Wellness' },
-  { id: 'quick_commerce', label: 'Quick Commerce' },
+const SERVICE_MODES = [
+  { id: 'walk_in', label: 'Walk-In' },
+  { id: 'delivery', label: 'Delivery' },
 ]
 
 const RADIUS_OPTIONS = [
   { value: 500, label: '500m' },
   { value: 1000, label: '1 km' },
   { value: 2000, label: '2 km' },
+]
+
+const TRAVEL_TIME_OPTIONS = [
+  { value: 10, label: '10 min' },
+  { value: 15, label: '15 min' },
+  { value: 20, label: '20 min' },
 ]
 
 const LAYER_CONTROLS = [
@@ -278,14 +282,65 @@ function createPoiPopupContent(props) {
 
 function syncGeoJsonLayers(
   map,
-  { targetCoords, scanRadius, siteAnalysis, layerToggles },
+  { targetCoords, scanRadius, serviceMode, travelTimeMin, siteAnalysis, layerToggles },
 ) {
+  const isDeliveryGeo =
+    Boolean(siteAnalysis?.catchment?.polygon) || serviceMode === 'delivery'
+
   const catchmentSrc = map.getSource(CATCHMENT_SOURCE_ID)
   if (catchmentSrc) {
-    catchmentSrc.setData(
-      targetCoords
-        ? buildCatchmentGeoJson(targetCoords.lng, targetCoords.lat, scanRadius)
-        : { type: 'FeatureCollection', features: [] },
+    if (siteAnalysis?.catchment?.polygon) {
+      catchmentSrc.setData({
+        type: 'FeatureCollection',
+        features: [
+          {
+            type: 'Feature',
+            properties: { mode: siteAnalysis.catchment.mode },
+            geometry: siteAnalysis.catchment.polygon,
+          },
+        ],
+      })
+    } else if (targetCoords) {
+      const previewRadius =
+        serviceMode === 'delivery'
+          ? Math.round(travelTimeMin * 133.3)
+          : scanRadius
+      catchmentSrc.setData(
+        buildCatchmentGeoJson(targetCoords.lng, targetCoords.lat, previewRadius),
+      )
+    } else {
+      catchmentSrc.setData({ type: 'FeatureCollection', features: [] })
+    }
+  }
+
+  if (map.getLayer(CATCHMENT_FILL_ID)) {
+    map.setPaintProperty(
+      CATCHMENT_FILL_ID,
+      'fill-color',
+      isDeliveryGeo ? '#06b6d4' : '#10b981',
+    )
+    map.setPaintProperty(
+      CATCHMENT_FILL_ID,
+      'fill-opacity',
+      isDeliveryGeo ? 0.14 : 0.1,
+    )
+  }
+
+  if (map.getLayer(CATCHMENT_LINE_ID)) {
+    map.setPaintProperty(
+      CATCHMENT_LINE_ID,
+      'line-color',
+      isDeliveryGeo ? '#22d3ee' : '#34d399',
+    )
+    map.setPaintProperty(
+      CATCHMENT_LINE_ID,
+      'line-width',
+      isDeliveryGeo ? 2 : 1.75,
+    )
+    map.setPaintProperty(
+      CATCHMENT_LINE_ID,
+      'line-dasharray',
+      isDeliveryGeo ? [1, 0] : [2, 2],
     )
   }
 
@@ -341,8 +396,12 @@ export default function MapCanvas({
   onSelectHotspot,
   scanCategory,
   onScanCategoryChange,
+  serviceMode = 'walk_in',
+  onServiceModeChange,
   scanRadius,
   onScanRadiusChange,
+  travelTimeMin = 15,
+  onTravelTimeChange,
   targetCoords,
   onScanLocation,
   siteAnalysis,
@@ -371,8 +430,12 @@ export default function MapCanvas({
         onSelectHotspot={onSelectHotspot}
         scanCategory={scanCategory}
         onScanCategoryChange={onScanCategoryChange}
+        serviceMode={serviceMode}
+        onServiceModeChange={onServiceModeChange}
         scanRadius={scanRadius}
         onScanRadiusChange={onScanRadiusChange}
+        travelTimeMin={travelTimeMin}
+        onTravelTimeChange={onTravelTimeChange}
         layerToggles={layerToggles}
         onToggleLayer={toggleLayer}
         targetCoords={targetCoords}
@@ -391,8 +454,12 @@ export default function MapCanvas({
       onSelectHotspot={onSelectHotspot}
       scanCategory={scanCategory}
       onScanCategoryChange={onScanCategoryChange}
+      serviceMode={serviceMode}
+      onServiceModeChange={onServiceModeChange}
       scanRadius={scanRadius}
       onScanRadiusChange={onScanRadiusChange}
+      travelTimeMin={travelTimeMin}
+      onTravelTimeChange={onTravelTimeChange}
       layerToggles={layerToggles}
       onToggleLayer={toggleLayer}
       targetCoords={targetCoords}
@@ -411,8 +478,12 @@ function LiveMapboxCanvas({
   onSelectHotspot,
   scanCategory,
   onScanCategoryChange,
+  serviceMode,
+  onServiceModeChange,
   scanRadius,
   onScanRadiusChange,
+  travelTimeMin,
+  onTravelTimeChange,
   layerToggles,
   onToggleLayer,
   targetCoords,
@@ -435,6 +506,8 @@ function LiveMapboxCanvas({
   const latestLayerStateRef = useRef({
     targetCoords,
     scanRadius,
+    serviceMode,
+    travelTimeMin,
     siteAnalysis,
     layerToggles,
   })
@@ -449,10 +522,12 @@ function LiveMapboxCanvas({
     latestLayerStateRef.current = {
       targetCoords,
       scanRadius,
+      serviceMode,
+      travelTimeMin,
       siteAnalysis,
       layerToggles,
     }
-  }, [targetCoords, scanRadius, siteAnalysis, layerToggles])
+  }, [targetCoords, scanRadius, serviceMode, travelTimeMin, siteAnalysis, layerToggles])
 
   // Initialize Mapbox GL JS instance, GeoJSON layers, and click-to-scan listeners.
   useEffect(() => {
@@ -651,11 +726,13 @@ function LiveMapboxCanvas({
       syncGeoJsonLayers(map, {
         targetCoords,
         scanRadius,
+        serviceMode,
+        travelTimeMin,
         siteAnalysis,
         layerToggles,
       })
     }
-  }, [targetCoords, scanRadius, siteAnalysis, layerToggles])
+  }, [targetCoords, scanRadius, serviceMode, travelTimeMin, siteAnalysis, layerToggles])
 
   // Sync camera flyTo and commercial hotspot markers whenever cityData changes.
   useEffect(() => {
@@ -848,8 +925,12 @@ function LiveMapboxCanvas({
         <SpatialControlBar
           scanCategory={scanCategory}
           onScanCategoryChange={onScanCategoryChange}
+          serviceMode={serviceMode}
+          onServiceModeChange={onServiceModeChange}
           scanRadius={scanRadius}
           onScanRadiusChange={onScanRadiusChange}
+          travelTimeMin={travelTimeMin}
+          onTravelTimeChange={onTravelTimeChange}
           layerToggles={layerToggles}
           onToggleLayer={onToggleLayer}
         />
@@ -906,8 +987,12 @@ function MapPlaceholderFallback({
   onSelectHotspot,
   scanCategory,
   onScanCategoryChange,
+  serviceMode,
+  onServiceModeChange,
   scanRadius,
   onScanRadiusChange,
+  travelTimeMin,
+  onTravelTimeChange,
   layerToggles,
   onToggleLayer,
   targetCoords,
@@ -976,8 +1061,12 @@ function MapPlaceholderFallback({
         <SpatialControlBar
           scanCategory={scanCategory}
           onScanCategoryChange={onScanCategoryChange}
+          serviceMode={serviceMode}
+          onServiceModeChange={onServiceModeChange}
           scanRadius={scanRadius}
           onScanRadiusChange={onScanRadiusChange}
+          travelTimeMin={travelTimeMin}
+          onTravelTimeChange={onTravelTimeChange}
           layerToggles={layerToggles}
           onToggleLayer={onToggleLayer}
         />
@@ -1058,7 +1147,9 @@ function MapPlaceholderFallback({
         <span>Locentis Spatial Engine • FastAPI + OSM</span>
         <span className="font-mono text-[11px] text-slate-500">
           {cityData
-            ? `QUERY: ${cityData.name.toUpperCase()} • ${scanRadius}M`
+            ? serviceMode === 'delivery'
+              ? `DELIVERY: ${cityData.name.toUpperCase()} • ${travelTimeMin} MIN`
+              : `QUERY: ${cityData.name.toUpperCase()} • ${scanRadius}M`
             : 'NO CITY SELECTED'}
         </span>
       </div>
@@ -1069,8 +1160,12 @@ function MapPlaceholderFallback({
 function SpatialControlBar({
   scanCategory,
   onScanCategoryChange,
+  serviceMode,
+  onServiceModeChange,
   scanRadius,
   onScanRadiusChange,
+  travelTimeMin,
+  onTravelTimeChange,
   layerToggles,
   onToggleLayer,
 }) {
@@ -1088,7 +1183,7 @@ function SpatialControlBar({
           aria-label="Business category for spatial scan"
           className="cursor-pointer rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-100 focus:border-emerald-500/60 focus:outline-none"
         >
-          {SCAN_CATEGORIES.map((cat) => (
+          {BUSINESS_CATEGORIES.map((cat) => (
             <option key={cat.id} value={cat.id}>
               {cat.label}
             </option>
@@ -1096,31 +1191,86 @@ function SpatialControlBar({
         </select>
       </div>
 
-      {/* Radius Pills */}
+      {/* Walk-In vs Delivery Segmented Toggle */}
       <div
         role="group"
-        aria-label="Catchment radius"
+        aria-label="Service catchment mode"
         className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/75 p-0.5"
       >
-        {RADIUS_OPTIONS.map((opt) => {
-          const active = scanRadius === opt.value
+        {SERVICE_MODES.map((mode) => {
+          const active = serviceMode === mode.id
           return (
             <button
-              key={opt.value}
+              key={mode.id}
               type="button"
-              onClick={() => onScanRadiusChange?.(opt.value)}
+              onClick={() => onServiceModeChange?.(mode.id)}
               aria-pressed={active}
               className={`cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
                 active
-                  ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
+                  ? mode.id === 'delivery'
+                    ? 'bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-500/40'
+                    : 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              {opt.label}
+              {mode.label}
             </button>
           )
         })}
       </div>
+
+      {/* Walk-In Radius Pills or Delivery Isochrone Minutes Pills */}
+      {serviceMode === 'delivery' ? (
+        <div
+          role="group"
+          aria-label="Delivery travel time isochrone"
+          className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/75 p-0.5"
+        >
+          {TRAVEL_TIME_OPTIONS.map((opt) => {
+            const active = travelTimeMin === opt.value
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => onTravelTimeChange?.(opt.value)}
+                aria-pressed={active}
+                className={`cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                  active
+                    ? 'bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-500/40'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            )
+          })}
+        </div>
+      ) : (
+        <div
+          role="group"
+          aria-label="Catchment radius"
+          className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/75 p-0.5"
+        >
+          {RADIUS_OPTIONS.map((opt) => {
+            const active = scanRadius === opt.value
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => onScanRadiusChange?.(opt.value)}
+                aria-pressed={active}
+                className={`cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                  active
+                    ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            )
+          })}
+        </div>
+      )}
 
       {/* Map Layer Toggles */}
       <div

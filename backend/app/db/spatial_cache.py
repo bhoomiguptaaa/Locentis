@@ -64,10 +64,14 @@ def build_cache_key(
     lng: float,
     radius_m: int,
     business_category: str,
+    service_mode: str = "walk_in",
+    travel_time_min: int = 15,
 ) -> str:
-    """Build a quantized spatial lookup key (~111m grid precision)."""
+    """Build a quantized spatial lookup key (~111m grid precision) isolated by mode."""
     lat_q = round(lat, 3)
     lng_q = round(lng, 3)
+    if service_mode == "delivery":
+        return f"{lat_q:.3f}:{lng_q:.3f}:delivery:{int(travel_time_min)}:{business_category}"
     return f"{lat_q:.3f}:{lng_q:.3f}:{radius_m}:{business_category}"
 
 
