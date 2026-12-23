@@ -1,0 +1,73 @@
+outlet_id,name,city_slug,lat,lng,business_category,service_mode,status,opened_year,closed_year,months_open,osm_id,audit_tier,verification_source,notes
+LKO-001,Cherry Tree Cafe Hazratganj,lucknow,26.847900,80.947800,cafe_fnb,walk_in,operating,2016,,108,snapshot/lucknow/node/104,pilot_benchmark_seed,osm-snapshot-seed,Hazratganj; OSM snapshot match
+LKO-002,Tunday Kababi Nazirabad,lucknow,26.845200,80.927800,cloud_kitchen,delivery,operating,2008,,208,snapshot/lucknow/node/105,pilot_benchmark_seed,osm-snapshot-seed,Hazratganj; OSM snapshot match
+LKO-003,Royal Cafe Hazratganj,lucknow,26.848400,80.945800,cafe_fnb,walk_in,closed,2012,2024,132,snapshot/lucknow/node/106,pilot_benchmark_seed,osm-snapshot-seed,Hazratganj; OSM snapshot match
+LKO-004,JJ Bakers Hazratganj,lucknow,26.845500,80.948600,cafe_fnb,walk_in,operating,2014,,132,snapshot/lucknow/node/107,pilot_benchmark_seed,osm-snapshot-seed,Hazratganj; OSM snapshot match
+LKO-005,Roastery Coffee House Gomti Nagar,lucknow,26.867200,81.001400,cafe_fnb,walk_in,operating,2019,,78,snapshot/lucknow/node/120,pilot_benchmark_seed,osm-snapshot-seed,Gomti Nagar; OSM snapshot match
+LKO-006,Munshipulia Quick Mart,lucknow,26.887100,80.997800,quick_commerce,delivery,operating,2020,,66,snapshot/lucknow/node/133,pilot_benchmark_seed,osm-snapshot-seed,Indira Nagar; OSM snapshot match
+LKO-007,Aliganj Coffee Studio,lucknow,26.888800,80.943600,cafe_fnb,walk_in,closed,2018,2023,58,snapshot/lucknow/node/137,pilot_benchmark_seed,osm-snapshot-seed,Aliganj; OSM snapshot match
+LKO-008,Ganj Heritage Apparel,lucknow,26.846100,80.945400,retail,walk_in,operating,2015,,126,snapshot/lucknow/node/110,pilot_benchmark_seed,osm-snapshot-seed,Hazratganj; OSM snapshot match
+LKO-009,SEWA Chikankari House,lucknow,26.849200,80.948100,retail,walk_in,closed,2011,2022,120,snapshot/lucknow/node/111,pilot_benchmark_seed,osm-snapshot-seed,Hazratganj; OSM snapshot match
+LKO-010,Gold's Fitness Gomti Nagar,lucknow,26.867900,81.003100,health_wellness,walk_in,operating,2017,,102,snapshot/lucknow/node/127,pilot_benchmark_seed,osm-snapshot-seed,Gomti Nagar; OSM snapshot match
+LKO-011,Charbagh Wellness Pharmacy,lucknow,26.834000,80.924200,health_wellness,walk_in,operating,2013,,150,snapshot/lucknow/node/118,pilot_benchmark_seed,osm-snapshot-seed,Charbagh; OSM snapshot match
+LKO-012,Indira Nagar Yoga Collective,lucknow,26.885600,80.994800,health_wellness,walk_in,closed,2019,2024,60,snapshot/lucknow/node/134,pilot_benchmark_seed,osm-snapshot-seed,Indira Nagar; OSM snapshot match
+LKO-013,Spencer's Fresh Gomti Nagar,lucknow,26.865400,81.001800,quick_commerce,walk_in,operating,2018,,90,snapshot/lucknow/node/129,pilot_benchmark_seed,osm-snapshot-seed,Gomti Nagar; OSM snapshot match
+LKO-014,Tiffin Express Cloud Kitchen,lucknow,26.858000,81.010500,cloud_kitchen,delivery,operating,2022,,42,,pilot_benchmark_seed,pilot-benchmark-seed,Gomti Nagar; starter benchmark seed
+LKO-015,Dum Pukht Delivery Kitchen,lucknow,26.873200,80.992400,cloud_kitchen,delivery,closed,2018,2022,48,,pilot_benchmark_seed,pilot-benchmark-seed,Gomti Nagar; starter benchmark seed
+LKO-016,Indira Nagar Bowl Company,lucknow,26.879500,80.989000,cloud_kitchen,delivery,operating,2021,,54,,pilot_benchmark_seed,pilot-benchmark-seed,Indira Nagar; starter benchmark seed
+LKO-017,Aliganj Biryani Cloud Hub,lucknow,26.893500,80.940800,cloud_kitchen,delivery,closed,2017,2021,48,,pilot_benchmark_seed,pilot-benchmark-seed,Aliganj; starter benchmark seed
+LKO-018,Ganj Express Dark Store,lucknow,26.850800,80.942000,quick_commerce,delivery,operating,2021,,54,,pilot_benchmark_seed,pilot-benchmark-seed,Hazratganj; starter benchmark seed
+LKO-019,Mahanagar Minute Mart,lucknow,26.875000,80.935800,quick_commerce,delivery,closed,2019,2023,48,,pilot_benchmark_seed,pilot-benchmark-seed,Mahanagar; starter benchmark seed
+LKO-020,Charbagh Railside Quick Store,lucknow,26.833500,80.919000,quick_commerce,delivery,operating,2020,,66,,pilot_benchmark_seed,pilot-benchmark-seed,Charbagh; starter benchmark seed
+LKO-021,Indira Nagar Daily Basket,lucknow,26.880200,80.996800,quick_commerce,delivery,operating,2022,,42,,pilot_benchmark_seed,pilot-benchmark-seed,Indira Nagar; starter benchmark seed
+LKO-022,Gomti Nagar Lifestyle Store,lucknow,26.862500,80.987500,retail,walk_in,closed,2016,2022,72,,pilot_benchmark_seed,pilot-benchmark-seed,Gomti Nagar; starter benchmark seed
+LKO-023,Hazratganj Book Nook,lucknow,26.849000,80.947000,retail,walk_in,operating,2013,,150,,pilot_benchmark_seed,pilot-benchmark-seed,Hazratganj; starter benchmark seed
+LKO-024,Aliganj Fashion Point,lucknow,26.887000,80.949500,retail,walk_in,closed,2015,2021,72,,pilot_benchmark_seed,pilot-benchmark-seed,Aliganj; starter benchmark seed
+LKO-025,Mahanagar Gift Gallery,lucknow,26.873800,80.939000,retail,walk_in,operating,2018,,90,,pilot_benchmark_seed,pilot-benchmark-seed,Mahanagar; starter benchmark seed
+LKO-026,Charbagh Chikankari Emporium,lucknow,26.831000,80.923500,retail,walk_in,operating,2017,,102,,pilot_benchmark_seed,pilot-benchmark-seed,Charbagh; starter benchmark seed
+LKO-027,Aliganj Care Clinic,lucknow,26.891800,80.942800,health_wellness,walk_in,operating,2016,,114,,pilot_benchmark_seed,pilot-benchmark-seed,Aliganj; starter benchmark seed
+LKO-028,Mahanagar Physio Studio,lucknow,26.872500,80.941200,health_wellness,walk_in,closed,2019,2024,60,,pilot_benchmark_seed,pilot-benchmark-seed,Mahanagar; starter benchmark seed
+LKO-029,Vibhuti Khand Wellness Pharmacy,lucknow,26.869500,81.005500,health_wellness,walk_in,operating,2021,,54,,pilot_benchmark_seed,pilot-benchmark-seed,Gomti Nagar; starter benchmark seed
+LKO-030,Indira Nagar Dental Clinic,lucknow,26.876800,80.991200,health_wellness,walk_in,closed,2018,2023,60,,pilot_benchmark_seed,pilot-benchmark-seed,Indira Nagar; starter benchmark seed
+LKO-031,Ganj Brew House,lucknow,26.846800,80.946200,cafe_fnb,walk_in,operating,2020,,66,,pilot_benchmark_seed,pilot-benchmark-seed,Hazratganj; starter benchmark seed
+LKO-032,Charbagh Tea Corner,lucknow,26.834800,80.922800,cafe_fnb,walk_in,closed,2014,2020,72,,pilot_benchmark_seed,pilot-benchmark-seed,Charbagh; starter benchmark seed
+LKO-033,Mahanagar Bake Studio,lucknow,26.874200,80.937200,cafe_fnb,walk_in,operating,2022,,42,,pilot_benchmark_seed,pilot-benchmark-seed,Mahanagar; starter benchmark seed
+LKO-034,Aliganj Momo Kitchen,lucknow,26.889800,80.945000,cafe_fnb,walk_in,closed,2020,2024,48,,pilot_benchmark_seed,pilot-benchmark-seed,Aliganj; starter benchmark seed
+LKO-035,Indira Nagar Chai Point,lucknow,26.877500,80.995800,cafe_fnb,walk_in,closed,2021,2025,42,,pilot_benchmark_seed,pilot-benchmark-seed,Indira Nagar; starter benchmark seed
+LKO-036,Gomti Nagar Midnight Kitchen,lucknow,26.870800,80.994800,cloud_kitchen,delivery,closed,2023,2025,24,,pilot_benchmark_seed,pilot-benchmark-seed,Gomti Nagar; starter benchmark seed
+JPR-001,Curious Life Coffee Roasters,jaipur,26.907800,75.799100,cafe_fnb,walk_in,operating,2018,,90,snapshot/jaipur/node/203,pilot_benchmark_seed,osm-snapshot-seed,C-Scheme; OSM snapshot match
+JPR-002,Tapri Central C-Scheme,jaipur,26.902900,75.804500,cafe_fnb,walk_in,operating,2015,,126,snapshot/jaipur/node/204,pilot_benchmark_seed,osm-snapshot-seed,C-Scheme; OSM snapshot match
+JPR-003,Anokhi Cafe & Organic Kitchen,jaipur,26.906400,75.801200,cafe_fnb,walk_in,closed,2015,2023,96,snapshot/jaipur/node/205,pilot_benchmark_seed,osm-snapshot-seed,C-Scheme; OSM snapshot match
+JPR-004,On The House Bistro,jaipur,26.904100,75.797800,cafe_fnb,walk_in,operating,2017,,102,snapshot/jaipur/node/206,pilot_benchmark_seed,osm-snapshot-seed,C-Scheme; OSM snapshot match
+JPR-005,Dzurt Patisserie C-Scheme,jaipur,26.908700,75.796600,cafe_fnb,walk_in,closed,2017,2024,84,snapshot/jaipur/node/207,pilot_benchmark_seed,osm-snapshot-seed,C-Scheme; OSM snapshot match
+JPR-006,Lassiwala MI Road,jaipur,26.916500,75.812200,cafe_fnb,delivery,operating,2009,,198,snapshot/jaipur/node/219,pilot_benchmark_seed,osm-snapshot-seed,MI Road; OSM snapshot match
+JPR-007,Nothing Before Coffee Malviya,jaipur,26.856500,75.812900,cafe_fnb,walk_in,operating,2020,,66,snapshot/jaipur/node/225,pilot_benchmark_seed,osm-snapshot-seed,Malviya Nagar; OSM snapshot match
+JPR-008,Half Light Coffee Vaishali,jaipur,26.912800,75.746200,cafe_fnb,walk_in,closed,2019,2024,60,snapshot/jaipur/node/229,pilot_benchmark_seed,osm-snapshot-seed,Vaishali Nagar; OSM snapshot match
+JPR-009,Mansarovar Daily Convenience,jaipur,26.866900,75.766400,quick_commerce,delivery,operating,2020,,66,snapshot/jaipur/node/237,pilot_benchmark_seed,osm-snapshot-seed,Mansarovar; OSM snapshot match
+JPR-010,Anokhi Heritage Boutique,jaipur,26.906200,75.801500,retail,walk_in,operating,2011,,174,snapshot/jaipur/node/208,pilot_benchmark_seed,osm-snapshot-seed,C-Scheme; OSM snapshot match
+JPR-011,Rasa Prints Ashok Marg,jaipur,26.909400,75.804200,retail,walk_in,closed,2013,2022,108,snapshot/jaipur/node/209,pilot_benchmark_seed,osm-snapshot-seed,C-Scheme; OSM snapshot match
+JPR-012,Cult Fitness Malviya Nagar,jaipur,26.857900,75.810200,health_wellness,walk_in,operating,2019,,78,snapshot/jaipur/node/226,pilot_benchmark_seed,osm-snapshot-seed,Malviya Nagar; OSM snapshot match
+JPR-013,Vaishali Family Pharmacy,jaipur,26.909800,75.745100,health_wellness,walk_in,closed,2016,2021,60,snapshot/jaipur/node/233,pilot_benchmark_seed,osm-snapshot-seed,Vaishali Nagar; OSM snapshot match
+JPR-014,Gem Palace MI Road,jaipur,26.916300,75.814200,retail,walk_in,closed,2010,2020,120,snapshot/jaipur/node/218,pilot_benchmark_seed,osm-snapshot-seed,MI Road; OSM snapshot match
+JPR-015,C-Scheme Tiffin Lab,jaipur,26.904800,75.802200,cloud_kitchen,delivery,operating,2021,,54,,pilot_benchmark_seed,pilot-benchmark-seed,C-Scheme; starter benchmark seed
+JPR-016,Malviya Meal Box Kitchen,jaipur,26.858200,75.814000,cloud_kitchen,delivery,closed,2018,2022,48,,pilot_benchmark_seed,pilot-benchmark-seed,Malviya Nagar; starter benchmark seed
+JPR-017,Vaishali Curry Cloud,jaipur,26.908500,75.743200,cloud_kitchen,delivery,operating,2022,,42,,pilot_benchmark_seed,pilot-benchmark-seed,Vaishali Nagar; starter benchmark seed
+JPR-018,Mansarovar Noodle Cloud,jaipur,26.867500,75.762500,cloud_kitchen,delivery,closed,2019,2023,48,,pilot_benchmark_seed,pilot-benchmark-seed,Mansarovar; starter benchmark seed
+JPR-019,Raja Park Biryani Cloud,jaipur,26.897800,75.825500,cloud_kitchen,delivery,operating,2020,,66,,pilot_benchmark_seed,pilot-benchmark-seed,Raja Park; starter benchmark seed
+JPR-020,C-Scheme Quick Basket,jaipur,26.909000,75.803800,quick_commerce,delivery,operating,2021,,54,,pilot_benchmark_seed,pilot-benchmark-seed,C-Scheme; starter benchmark seed
+JPR-021,Malviya 10-Minute Mart,jaipur,26.856000,75.809800,quick_commerce,delivery,closed,2020,2024,48,,pilot_benchmark_seed,pilot-benchmark-seed,Malviya Nagar; starter benchmark seed
+JPR-022,Vaishali Express Store,jaipur,26.910500,75.744800,quick_commerce,delivery,operating,2022,,42,,pilot_benchmark_seed,pilot-benchmark-seed,Vaishali Nagar; starter benchmark seed
+JPR-023,Mansarovar Daily Dark Store,jaipur,26.869000,75.767100,quick_commerce,delivery,operating,2023,,30,,pilot_benchmark_seed,pilot-benchmark-seed,Mansarovar; starter benchmark seed
+JPR-024,Raja Park Quick Pick,jaipur,26.895500,75.823800,quick_commerce,delivery,closed,2019,2022,36,,pilot_benchmark_seed,pilot-benchmark-seed,Raja Park; starter benchmark seed
+JPR-025,C-Scheme Jaipuri Prints,jaipur,26.907000,75.798500,retail,walk_in,operating,2016,,114,,pilot_benchmark_seed,pilot-benchmark-seed,C-Scheme; starter benchmark seed
+JPR-026,Malviya Nagar Denim House,jaipur,26.855200,75.811500,retail,walk_in,closed,2014,2021,84,,pilot_benchmark_seed,pilot-benchmark-seed,Malviya Nagar; starter benchmark seed
+JPR-027,Vaishali Ethnic Wear Studio,jaipur,26.912000,75.742800,retail,walk_in,operating,2018,,90,,pilot_benchmark_seed,pilot-benchmark-seed,Vaishali Nagar; starter benchmark seed
+JPR-028,Mansarovar Family Store,jaipur,26.868400,75.764000,retail,walk_in,closed,2015,2020,60,,pilot_benchmark_seed,pilot-benchmark-seed,Mansarovar; starter benchmark seed
+JPR-029,MI Road Silver Jewellers,jaipur,26.915800,75.813500,retail,walk_in,operating,2012,,162,,pilot_benchmark_seed,pilot-benchmark-seed,MI Road; starter benchmark seed
+JPR-030,Raja Park Fashion Corner,jaipur,26.896800,75.827000,retail,walk_in,operating,2019,,78,,pilot_benchmark_seed,pilot-benchmark-seed,Raja Park; starter benchmark seed
+JPR-031,C-Scheme Dental Studio,jaipur,26.905200,75.796800,health_wellness,walk_in,operating,2017,,102,,pilot_benchmark_seed,pilot-benchmark-seed,C-Scheme; starter benchmark seed
+JPR-032,Malviya Physio Care,jaipur,26.857000,75.815200,health_wellness,walk_in,closed,2018,2023,60,,pilot_benchmark_seed,pilot-benchmark-seed,Malviya Nagar; starter benchmark seed
+JPR-033,Vaishali Wellness Clinic,jaipur,26.909200,75.746000,health_wellness,walk_in,operating,2021,,54,,pilot_benchmark_seed,pilot-benchmark-seed,Vaishali Nagar; starter benchmark seed
+JPR-034,Mansarovar Yoga Loft,jaipur,26.866200,75.761000,health_wellness,walk_in,closed,2019,2024,60,,pilot_benchmark_seed,pilot-benchmark-seed,Mansarovar; starter benchmark seed
+JPR-035,Raja Park Nutrition Hub,jaipur,26.898500,75.824200,health_wellness,walk_in,operating,2022,,42,,pilot_benchmark_seed,pilot-benchmark-seed,Raja Park; starter benchmark seed
+JPR-036,MI Road Rooftop Cafe,jaipur,26.915000,75.811000,cafe_fnb,walk_in,closed,2017,2023,66,,pilot_benchmark_seed,pilot-benchmark-seed,MI Road; starter benchmark seed

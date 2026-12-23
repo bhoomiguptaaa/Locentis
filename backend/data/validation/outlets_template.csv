@@ -1,0 +1,3 @@
+outlet_id,name,city_slug,lat,lng,business_category,service_mode,status,opened_year,closed_year,months_open,osm_id,audit_tier,verification_source,notes
+#LKO-901,Example Field Verified Cafe,lucknow,26.847900,80.947800,cafe_fnb,walk_in,operating,2021,,36,node/0000001,field_verified,field-survey,"Replace with real field-audited outlet; leave closed_year blank when operating"
+#LKO-902,Example Permanently Closed Kitchen,lucknow,26.860000,80.950000,cloud_kitchen,delivery,closed,2019,2023,42,,field_verified,zomato-closure-check,"Replace with real closed outlet; closed_year must be >= opened_year"
