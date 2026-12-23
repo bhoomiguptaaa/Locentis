@@ -18,6 +18,7 @@ from app.routers.ai import router as ai_router
 from app.routers.economics import router as economics_router
 from app.routers.shortlist import router as shortlist_router
 from app.routers.spatial import router as spatial_router
+from app.routers.validation import router as validation_router
 
 # Load backend/.env automatically on startup when present.
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
@@ -63,3 +64,4 @@ app.include_router(spatial_router)
 app.include_router(ai_router)
 app.include_router(economics_router)
 app.include_router(shortlist_router)
+app.include_router(validation_router)

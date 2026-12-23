@@ -321,3 +321,42 @@ export function compareShortlistedSites(siteIds, { signal } = {}) {
 export function fetchCategoryProfiles({ signal } = {}) {
   return requestJson('/api/v1/spatial/category-profiles', { signal })
 }
+
+/**
+ * Fetches the cached leave-one-out validation benchmark report for the pilot dataset.
+ */
+export function fetchValidationReport(
+  { bootstraps = 500, includeRows = false } = {},
+  { signal } = {},
+) {
+  const params = new URLSearchParams({
+    bootstraps: String(bootstraps),
+    include_rows: String(Boolean(includeRows)),
+  })
+  return requestJson(`/api/v1/validation/report?${params.toString()}`, { signal })
+}
+
+/**
+ * Runs the leave-one-out validation benchmark on user-supplied CSV text.
+ */
+export function evaluateValidationCsv(
+  { csvContent, bootstraps = 500, includeRows = false },
+  { signal } = {},
+) {
+  return requestJson('/api/v1/validation/evaluate-csv', {
+    method: 'POST',
+    body: {
+      csv_content: csvContent,
+      bootstraps,
+      include_rows: Boolean(includeRows),
+    },
+    signal,
+  })
+}
+
+/**
+ * Returns the backend URL for downloading the validation CSV template.
+ */
+export function getValidationTemplateUrl() {
+  return `${API_BASE}/api/v1/validation/template-csv`
+}

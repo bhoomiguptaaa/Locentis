@@ -76,6 +76,51 @@ Every scanned pin receives a deterministic **0–100 Viability Score**, executiv
 | `POST` | `/api/v1/shortlist` | Save a candidate site (auto-computes default INR unit economics if omitted) |
 | `DELETE` | `/api/v1/shortlist/{site_id}` | Delete a shortlisted site (`404` if not found) |
 | `POST` | `/api/v1/shortlist/compare` | Compare `2–3` shortlisted site IDs across LVI, INR ROI, metric winners, and AI verdict (**rate-limited**) |
+| `GET` | `/api/v1/validation/report` | Leave-one-out validation benchmark report for the built-in 72-outlet pilot dataset (cached in memory) |
+| `POST` | `/api/v1/validation/evaluate-csv` | Run the leave-one-out benchmark on uploaded outlet CSV text (`{"csv_content": "..."}`); returns `422` with a readable error on bad CSV |
+| `GET` | `/api/v1/validation/template-csv` | Download the field-audit validation CSV template (`text/csv`) |
+
+---
+
+## Validation & Backtesting (Leave-One-Out)
+
+Locentis backtests the **Locentis Viability Index (LVI)** against four naive baselines (`Inverse Competitor Count`, `Competitor Count`, `Demand Anchor Count`, and `WorldPop Residential Density`) using paired bootstrap ROC-AUC resampling plus top/bottom-20% slices. Every outlet is scored **without its own POI**.
+
+### 3-Rule Self-Exclusion Leakage Guard
+
+Before any model is scored, each outlet's own POI is removed from every bucket under three deterministic rules:
+
+1. `exact_osm_id` — POI `id` equals the outlet's `osm_id`.
+2. `name_and_proximity` — normalized name match (generic tokens stripped) within `75m`.
+3. `co_located_same_category` — any competitor POI within `20m` (co-located outlet).
+
+The report exposes a `leakage_audit` block with `zero_leakage_enforced`, `total_outlets_scored`, `outlets_with_self_excluded`, and `exclusions_by_reason`.
+
+### Honest 72-Outlet Pilot Results (`pilot_benchmark_seed`)
+
+All 72 rows in `backend/data/validation/pilot_outlets.csv` (36 Lucknow, 36 Jaipur; 42 operating, 30 closed) carry `audit_tier=pilot_benchmark_seed`. They are a seed/desk benchmark, not field-verified outcomes — treat the numbers as directional.
+
+| Model | ROC-AUC | PR-AUC | Top-20% Survival | Lift vs. Base | Bottom-20% Closure |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| Locentis Viability Index | **0.581** | 0.633 | 64.3% | 1.10x | 35.7% |
+| Demand Anchor Count | **0.612** | 0.701 | 80.7% | 1.38x | 43.9% |
+| Competitor Count | 0.578 | 0.654 | 79.6% | 1.36x | 45.7% |
+| WorldPop Residential Density | 0.446 | 0.607 | 61.9% | 1.06x | 40.5% |
+| Inverse Competitor Count | 0.422 | 0.546 | 54.3% | 0.93x | 20.4% |
+
+Paired bootstrap verdict (500 resamples): LVI `0.581` vs. best baseline `Demand Anchor Count 0.612` gives `Δ ROC-AUC = -0.031` (95% CI `[-0.124, +0.064]`, `p = 0.476`) — **statistically inconclusive**. All four pairwise comparisons include `0` in their 95% CI.
+
+Slice diagnostics show where LVI helps and where it is weak: `quick_commerce` reaches `ROC-AUC 0.889`, while `cloud_kitchen` is only `0.200` vs. best baseline — narrow slices are directional only.
+
+### Running Validation
+
+```bash
+# CLI: full benchmark table, optional JSON/Markdown exports
+cd backend && ../.venv/bin/python -m scripts.run_validation --bootstraps 500
+cd backend && ../.venv/bin/python -m scripts.run_validation --csv data/validation/pilot_outlets.csv --json-out report.json --markdown-out report.md
+```
+
+Upload a `field_verified` CSV by `POST`ing `{"csv_content": "..."}` to `/api/v1/validation/evaluate-csv`, or use the **Validation** button in the navbar to open the scorecard modal, upload a field CSV, download the template (`/api/v1/validation/template-csv`), and reset to the pilot benchmark.
 
 ---
 

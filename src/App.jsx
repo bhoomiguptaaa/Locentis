@@ -5,6 +5,7 @@ import InsightsPanel from './components/InsightsPanel.jsx'
 import MapCanvas from './components/MapCanvas.jsx'
 import Navbar from './components/Navbar.jsx'
 import ShortlistModal from './components/ShortlistModal.jsx'
+import ValidationModal from './components/ValidationModal.jsx'
 import {
   analyzeCityData,
   getSuggestedCities,
@@ -66,6 +67,7 @@ export default function App() {
   // SQLite shortlist & site comparison modal state
   const [shortlistItems, setShortlistItems] = useState([])
   const [isShortlistOpen, setIsShortlistOpen] = useState(false)
+  const [isValidationOpen, setIsValidationOpen] = useState(false)
   const [isSavingShortlist, setIsSavingShortlist] = useState(false)
   const [savedSiteKey, setSavedSiteKey] = useState('')
   const [shortlistError, setShortlistError] = useState(null)
@@ -569,6 +571,7 @@ export default function App() {
         onClearCity={handleClearCity}
         onOpenCompare={() => setIsCompareOpen(true)}
         onOpenShortlist={() => setIsShortlistOpen(true)}
+        onOpenValidation={() => setIsValidationOpen(true)}
         shortlistCount={shortlistItems.length}
         isSearching={isSearching}
       />
@@ -669,6 +672,13 @@ export default function App() {
           shortlistItems={shortlistItems}
           onDeleteSite={handleDeleteShortlistSite}
           onLoadSite={handleLoadShortlistedSite}
+        />
+      )}
+
+      {isValidationOpen && (
+        <ValidationModal
+          isOpen={isValidationOpen}
+          onClose={() => setIsValidationOpen(false)}
         />
       )}
     </div>

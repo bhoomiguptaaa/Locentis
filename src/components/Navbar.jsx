@@ -1,4 +1,4 @@
-import { Bookmark, Compass, GitCompareArrows, Loader2, MapPin, Search, X } from 'lucide-react'
+import { Bookmark, Compass, FlaskConical, GitCompareArrows, Loader2, MapPin, Search, X } from 'lucide-react'
 
 /**
  * Top executive navigation bar containing Locentis branding, India-scoped city
@@ -14,6 +14,7 @@ import { Bookmark, Compass, GitCompareArrows, Loader2, MapPin, Search, X } from 
  * @param {() => void} props.onClearCity - Clears the active city selection and search input.
  * @param {() => void} props.onOpenCompare - Opens the side-by-side City Comparison modal.
  * @param {() => void} props.onOpenShortlist - Opens the Saved Sites Shortlist modal.
+ * @param {() => void} props.onOpenValidation - Opens the Model Validation scorecard modal.
  * @param {number} [props.shortlistCount=0] - Number of saved candidate sites.
  * @param {boolean} [props.isSearching=false] - True while live Mapbox geocoding is running.
  */
@@ -27,6 +28,7 @@ export default function Navbar({
   onClearCity,
   onOpenCompare,
   onOpenShortlist,
+  onOpenValidation,
   shortlistCount = 0,
   isSearching = false,
 }) {
@@ -140,6 +142,15 @@ export default function Navbar({
                 <span className="rounded-full bg-teal-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-teal-300">
                   {shortlistCount}
                 </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenValidation}
+                className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/90 px-3 py-2.5 text-xs font-medium text-slate-200 transition hover:border-amber-500/40 hover:bg-slate-800/80 hover:text-amber-200 focus:ring-2 focus:ring-amber-500/40 focus:outline-none"
+              >
+                <FlaskConical className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                <span>Validation</span>
               </button>
             </div>
           </div>

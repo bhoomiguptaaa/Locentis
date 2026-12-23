@@ -57,6 +57,10 @@ jobs:
           TEST_DATABASE_URL: postgresql://locentis:locentis@127.0.0.1:5432/locentis
         run: pytest -v backend/tests
 
+      - name: Run leave-one-out validation CLI
+        working-directory: backend
+        run: python -m scripts.run_validation --bootstraps 200
+
   frontend-checks:
     name: Frontend Lint & Build
     runs-on: ubuntu-latest
