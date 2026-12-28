@@ -61,6 +61,7 @@ export default function App() {
   const [targetCoords, setTargetCoords] = useState(null)
   const [userRentInrSqft, setUserRentInrSqft] = useState(null)
   const [siteAnalysis, setSiteAnalysis] = useState(null)
+  const [activeEvidence, setActiveEvidence] = useState(null)
   const [isAnalyzingSite, setIsAnalyzingSite] = useState(false)
   const [siteAnalysisError, setSiteAnalysisError] = useState(null)
 
@@ -174,6 +175,7 @@ export default function App() {
     setIsAnalyzingSite(true)
     setSiteAnalysisError(null)
     setShortlistError(null)
+    setActiveEvidence(null)
 
     try {
       const result = await analyzeSite(
@@ -426,6 +428,7 @@ export default function App() {
 
   const applyUserRentNow = async (nextRent) => {
     setUserRentInrSqft(nextRent)
+    setActiveEvidence(null)
     if (
       !targetCoords ||
       !siteAnalysis?.pois ||
@@ -553,6 +556,7 @@ export default function App() {
       site.site_analysis?.scoring?.estimated_rent_inr_sqft?.user_quoted_inr_sqft ?? null,
     )
     setActiveTab('site-score')
+    setActiveEvidence(null)
 
     if (site.site_analysis) {
       setSiteAnalysis(site.site_analysis)
@@ -585,6 +589,7 @@ export default function App() {
     setTargetCoords(null)
     setUserRentInrSqft(null)
     setSiteAnalysis(null)
+    setActiveEvidence(null)
     setSiteAnalysisError(null)
   }
 
@@ -646,6 +651,8 @@ export default function App() {
             targetCoords={targetCoords}
             onScanLocation={handleScanLocation}
             siteAnalysis={siteAnalysis}
+            activeEvidence={activeEvidence}
+            onClearEvidence={() => setActiveEvidence(null)}
             isAnalyzingSite={isAnalyzingSite}
             siteAnalysisError={siteAnalysisError}
           />
@@ -656,6 +663,8 @@ export default function App() {
             focusedHotspot={focusedHotspot}
             onSelectHotspot={handleSelectHotspot}
             siteAnalysis={siteAnalysis}
+            activeEvidence={activeEvidence}
+            onSelectEvidence={setActiveEvidence}
             isAnalyzingSite={isAnalyzingSite}
             siteAnalysisError={siteAnalysisError}
             scanCategory={scanCategory}

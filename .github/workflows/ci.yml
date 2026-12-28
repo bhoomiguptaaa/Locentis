@@ -61,6 +61,10 @@ jobs:
         working-directory: backend
         run: python -m scripts.run_validation --bootstraps 200
 
+      - name: Run geo-semantic 30-question eval benchmark
+        working-directory: backend
+        run: python -m scripts.run_geo_eval
+
   frontend-checks:
     name: Frontend Lint & Build
     runs-on: ubuntu-latest

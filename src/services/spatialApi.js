@@ -360,3 +360,10 @@ export function evaluateValidationCsv(
 export function getValidationTemplateUrl() {
   return `${API_BASE}/api/v1/validation/template-csv`
 }
+
+/**
+ * Fetches the cached 30-question Geo-Semantic Grounding & Hallucination Eval report.
+ */
+export function fetchGeoEvalReport({ signal } = {}) {
+  return requestJson('/api/v1/geo/eval-report', { signal })
+}

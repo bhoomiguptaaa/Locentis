@@ -54,6 +54,8 @@ export default function InsightsPanel({
   focusedHotspot = null,
   onSelectHotspot,
   siteAnalysis,
+  activeEvidence = null,
+  onSelectEvidence,
   isAnalyzingSite,
   siteAnalysisError,
   scanCategory,
@@ -336,11 +338,13 @@ export default function InsightsPanel({
           <AiInsights
             key={
               siteAnalysis
-                ? `${siteAnalysis.location.lat}:${siteAnalysis.location.lng}:${siteAnalysis.radius_m}:${siteAnalysis.business_category}`
+                ? `${siteAnalysis.location.lat}:${siteAnalysis.location.lng}:${siteAnalysis.radius_m}:${siteAnalysis.business_category}:${siteAnalysis.catchment?.mode || 'walk_in'}:${siteAnalysis.catchment?.travel_time_min || 0}`
                 : 'no-site-scan'
             }
             siteAnalysis={siteAnalysis}
             isAnalyzingSite={isAnalyzingSite}
+            activeEvidence={activeEvidence}
+            onSelectEvidence={onSelectEvidence}
             onBriefLoaded={(brief) =>
               setLatestBriefState({
                 cityId: cityData?.id || 'pin-scan',

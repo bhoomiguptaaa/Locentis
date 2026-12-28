@@ -3,13 +3,16 @@ import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
 import {
   Crosshair,
+  FileText,
   Globe2,
   KeyRound,
   Layers,
   Loader2,
-  Map,
+  Map as MapIcon,
   MapPin,
   Navigation,
+  Sparkles,
+  X,
 } from 'lucide-react'
 import { getMapboxToken, hasMapboxToken } from '../services/mapService.js'
 import { BUSINESS_CATEGORIES } from '../constants/categories.js'
@@ -57,6 +60,254 @@ const CATCHMENT_LINE_ID = 'locentis-catchment-outline'
 const POIS_SOURCE_ID = 'locentis-pois-src'
 const POIS_HEATMAP_ID = 'locentis-pois-heatmap'
 const POIS_CIRCLE_ID = 'locentis-pois-circles'
+
+// Grounded claim evidence highlight GeoJSON sources & layers
+const EVIDENCE_CATCHMENT_SOURCE_ID = 'evidence-catchment-source'
+const EVIDENCE_CATCHMENT_LINE_ID = 'evidence-catchment-line'
+const EVIDENCE_QUADRANT_SOURCE_ID = 'evidence-quadrant-source'
+const EVIDENCE_QUADRANT_FILL_ID = 'evidence-quadrant-fill'
+const EVIDENCE_QUADRANT_LINE_ID = 'evidence-quadrant-line'
+const EVIDENCE_LINES_SOURCE_ID = 'evidence-lines-source'
+const EVIDENCE_LINES_LAYER_ID = 'evidence-lines-layer'
+const EVIDENCE_POIS_SOURCE_ID = 'evidence-pois-source'
+const EVIDENCE_POIS_HALO_ID = 'evidence-pois-halo'
+const EVIDENCE_POIS_DOT_ID = 'evidence-pois-dot'
+const EVIDENCE_POIS_LABEL_ID = 'evidence-pois-label'
+const EVIDENCE_PIN_SOURCE_ID = 'evidence-pin-source'
+const EVIDENCE_PIN_RING_ID = 'evidence-pin-ring'
+
+const QUADRANT_BEARING_RANGES = {
+  NE: [0, 90],
+  SE: [90, 180],
+  SW: [180, 270],
+  NW: [270, 360],
+}
+
+function projectDestination(lng, lat, bearingDeg, distanceM) {
+  const earthRadiusM = 6371000
+  const latRad = (lat * Math.PI) / 180
+  const lngRad = (lng * Math.PI) / 180
+  const angularDistance = distanceM / earthRadiusM
+  const bearing = (bearingDeg * Math.PI) / 180
+
+  const destLat = Math.asin(
+    Math.sin(latRad) * Math.cos(angularDistance) +
+      Math.cos(latRad) * Math.sin(angularDistance) * Math.cos(bearing),
+  )
+  const destLng =
+    lngRad +
+    Math.atan2(
+      Math.sin(bearing) * Math.sin(angularDistance) * Math.cos(latRad),
+      Math.cos(angularDistance) - Math.sin(latRad) * Math.sin(destLat),
+    )
+
+  return [
+    Number(((destLng * 180) / Math.PI).toFixed(6)),
+    Number(((destLat * 180) / Math.PI).toFixed(6)),
+  ]
+}
+
+function buildQuadrantWedgeFeature(lng, lat, radiusM, quadrant, steps = 28) {
+  const range = QUADRANT_BEARING_RANGES[quadrant]
+  if (!range) return null
+  const [startDeg, endDeg] = range
+  const ring = [[Number(lng.toFixed(6)), Number(lat.toFixed(6))]]
+  for (let i = 0; i <= steps; i += 1) {
+    const deg = startDeg + ((endDeg - startDeg) * i) / steps
+    ring.push(projectDestination(lng, lat, deg, radiusM))
+  }
+  ring.push([Number(lng.toFixed(6)), Number(lat.toFixed(6))])
+  return {
+    type: 'Feature',
+    properties: { quadrant },
+    geometry: {
+      type: 'Polygon',
+      coordinates: [ring],
+    },
+  }
+}
+
+function buildEvidenceGeoJsonData({
+  activeEvidence,
+  targetCoords,
+  scanRadius,
+  serviceMode,
+  travelTimeMin,
+  siteAnalysis,
+}) {
+  const empty = { type: 'FeatureCollection', features: [] }
+  if (!activeEvidence) {
+    return {
+      catchment: empty,
+      quadrants: empty,
+      lines: empty,
+      pois: empty,
+      pins: empty,
+      focusPoints: [],
+    }
+  }
+
+  const originLat = targetCoords?.lat ?? siteAnalysis?.location?.lat
+  const originLng = targetCoords?.lng ?? siteAnalysis?.location?.lng
+  const activeRadiusM =
+    siteAnalysis?.catchment?.radius_m ||
+    (serviceMode === 'delivery' ? Math.round(travelTimeMin * 133.3) : scanRadius)
+
+  const poiIndex = new Map()
+  if (siteAnalysis?.pois) {
+    for (const bucketKey of ['competitors', 'demand_anchors', 'complementary']) {
+      for (const poi of siteAnalysis.pois[bucketKey] || []) {
+        poiIndex.set(poi.id, poi)
+      }
+    }
+  }
+
+  const highlightedPoisMap = new Map()
+  const quadrantSet = new Set()
+  const pinPointsMap = new Map()
+  let highlightCatchment = false
+
+  for (const anchor of activeEvidence.anchors || []) {
+    const tType = anchor.target_type
+    if (tType === 'poi' || tType === 'poi_group') {
+      const ids = Array.isArray(anchor.poi_ids) ? anchor.poi_ids : []
+      let resolvedAny = false
+      for (const pid of ids) {
+        const poi = poiIndex.get(pid)
+        if (poi) {
+          resolvedAny = true
+          highlightedPoisMap.set(poi.id, poi)
+        }
+      }
+      if (!resolvedAny && anchor.lat != null && anchor.lng != null) {
+        const key = `${anchor.lat}:${anchor.lng}`
+        highlightedPoisMap.set(key, {
+          id: key,
+          name: anchor.label || 'Evidence POI',
+          lat: anchor.lat,
+          lng: anchor.lng,
+          distance_m: 0,
+        })
+      }
+    } else if (tType === 'quadrant' && anchor.quadrant) {
+      quadrantSet.add(anchor.quadrant)
+    } else if (tType === 'catchment') {
+      highlightCatchment = true
+    } else if (tType === 'pin' && originLat != null && originLng != null) {
+      pinPointsMap.set(`${originLat}:${originLng}`, {
+        lat: originLat,
+        lng: originLng,
+        label: anchor.label || 'Target Pin',
+      })
+    } else if (tType === 'document') {
+      const docLat = anchor.lat ?? originLat
+      const docLng = anchor.lng ?? originLng
+      if (docLat != null && docLng != null) {
+        pinPointsMap.set(`${docLat}:${docLng}`, {
+          lat: docLat,
+          lng: docLng,
+          label: anchor.label || 'Local Zoning Digest',
+        })
+      }
+    }
+  }
+
+  const poiFeatures = []
+  const lineFeatures = []
+  const focusPoints = []
+
+  if (originLat != null && originLng != null) {
+    focusPoints.push([originLng, originLat])
+  }
+
+  for (const poi of highlightedPoisMap.values()) {
+    const rawName = String(poi.name || 'POI')
+    const shortName = rawName.length > 26 ? `${rawName.slice(0, 25)}…` : rawName
+    const distPart =
+      poi.distance_m != null && Number(poi.distance_m) > 0
+        ? `${Math.round(Number(poi.distance_m))}m • `
+        : ''
+    poiFeatures.push({
+      type: 'Feature',
+      properties: {
+        id: poi.id,
+        label: `${distPart}${shortName}`,
+      },
+      geometry: {
+        type: 'Point',
+        coordinates: [poi.lng, poi.lat],
+      },
+    })
+    focusPoints.push([poi.lng, poi.lat])
+
+    if (originLat != null && originLng != null) {
+      lineFeatures.push({
+        type: 'Feature',
+        properties: { id: `line-${poi.id}` },
+        geometry: {
+          type: 'LineString',
+          coordinates: [
+            [originLng, originLat],
+            [poi.lng, poi.lat],
+          ],
+        },
+      })
+    }
+  }
+
+  const quadrantFeatures = []
+  if (originLat != null && originLng != null) {
+    for (const qDir of quadrantSet) {
+      const wedge = buildQuadrantWedgeFeature(originLng, originLat, activeRadiusM, qDir)
+      if (wedge) {
+        quadrantFeatures.push(wedge)
+        const midBearing =
+          0.5 * (QUADRANT_BEARING_RANGES[qDir][0] + QUADRANT_BEARING_RANGES[qDir][1])
+        focusPoints.push(projectDestination(originLng, originLat, midBearing, activeRadiusM * 0.7))
+      }
+    }
+  }
+
+  let catchmentData = empty
+  if (highlightCatchment && originLat != null && originLng != null) {
+    if (siteAnalysis?.catchment?.polygon) {
+      catchmentData = {
+        type: 'FeatureCollection',
+        features: [
+          {
+            type: 'Feature',
+            properties: { mode: siteAnalysis.catchment.mode },
+            geometry: siteAnalysis.catchment.polygon,
+          },
+        ],
+      }
+    } else {
+      catchmentData = buildCatchmentGeoJson(originLng, originLat, activeRadiusM)
+    }
+  }
+
+  const pinFeatures = []
+  for (const pt of pinPointsMap.values()) {
+    pinFeatures.push({
+      type: 'Feature',
+      properties: { label: pt.label },
+      geometry: {
+        type: 'Point',
+        coordinates: [pt.lng, pt.lat],
+      },
+    })
+    focusPoints.push([pt.lng, pt.lat])
+  }
+
+  return {
+    catchment: catchmentData,
+    quadrants: { type: 'FeatureCollection', features: quadrantFeatures },
+    lines: { type: 'FeatureCollection', features: lineFeatures },
+    pois: { type: 'FeatureCollection', features: poiFeatures },
+    pins: { type: 'FeatureCollection', features: pinFeatures },
+    focusPoints,
+  }
+}
 
 /**
  * Generates a 64-vertex geodesic GeoJSON circle polygon around (lng, lat).
@@ -370,6 +621,51 @@ function syncGeoJsonLayers(
   }
 }
 
+function syncEvidenceGeoJsonLayers(map, layerParams, { fitCamera = false } = {}) {
+  const data = buildEvidenceGeoJsonData(layerParams)
+  const sources = [
+    [EVIDENCE_CATCHMENT_SOURCE_ID, data.catchment],
+    [EVIDENCE_QUADRANT_SOURCE_ID, data.quadrants],
+    [EVIDENCE_LINES_SOURCE_ID, data.lines],
+    [EVIDENCE_POIS_SOURCE_ID, data.pois],
+    [EVIDENCE_PIN_SOURCE_ID, data.pins],
+  ]
+
+  for (const [srcId, fc] of sources) {
+    const src = map.getSource(srcId)
+    if (src) {
+      src.setData(fc)
+    }
+  }
+
+  if (fitCamera && data.focusPoints.length > 0) {
+    const currentBounds = map.getBounds()
+    const hasOutOfView = data.focusPoints.some(
+      ([lng, lat]) => !currentBounds.contains([lng, lat]),
+    )
+    if (hasOutOfView || data.focusPoints.length > 1) {
+      const bounds = new mapboxgl.LngLatBounds()
+      for (const pt of data.focusPoints) {
+        bounds.extend(pt)
+      }
+      if (!bounds.isEmpty()) {
+        const sw = bounds.getSouthWest()
+        const ne = bounds.getNorthEast()
+        const span = Math.abs(ne.lng - sw.lng) + Math.abs(ne.lat - sw.lat)
+        if (span > 0.0005) {
+          map.fitBounds(bounds, {
+            padding: { top: 135, bottom: 185, left: 65, right: 65 },
+            maxZoom: 15,
+            duration: 650,
+          })
+        } else {
+          map.easeTo({ center: data.focusPoints[0], duration: 550 })
+        }
+      }
+    }
+  }
+}
+
 /**
  * Interactive Mapbox GL JS workspace displaying India city centers, click-anywhere
  * spatial scanning, geodesic catchment circles, live OSM POI & heatmap layers, and hotspots.
@@ -405,6 +701,8 @@ export default function MapCanvas({
   targetCoords,
   onScanLocation,
   siteAnalysis,
+  activeEvidence = null,
+  onClearEvidence,
   isAnalyzingSite = false,
   siteAnalysisError = null,
 }) {
@@ -440,6 +738,8 @@ export default function MapCanvas({
         onToggleLayer={toggleLayer}
         targetCoords={targetCoords}
         siteAnalysis={siteAnalysis}
+        activeEvidence={activeEvidence}
+        onClearEvidence={onClearEvidence}
         isAnalyzingSite={isAnalyzingSite}
         siteAnalysisError={siteAnalysisError}
       />
@@ -465,6 +765,8 @@ export default function MapCanvas({
       targetCoords={targetCoords}
       onScanLocation={onScanLocation}
       siteAnalysis={siteAnalysis}
+      activeEvidence={activeEvidence}
+      onClearEvidence={onClearEvidence}
       isAnalyzingSite={isAnalyzingSite}
       siteAnalysisError={siteAnalysisError}
     />
@@ -489,6 +791,8 @@ function LiveMapboxCanvas({
   targetCoords,
   onScanLocation,
   siteAnalysis,
+  activeEvidence,
+  onClearEvidence,
   isAnalyzingSite,
   siteAnalysisError,
 }) {
@@ -509,6 +813,7 @@ function LiveMapboxCanvas({
     serviceMode,
     travelTimeMin,
     siteAnalysis,
+    activeEvidence,
     layerToggles,
   })
 
@@ -525,9 +830,29 @@ function LiveMapboxCanvas({
       serviceMode,
       travelTimeMin,
       siteAnalysis,
+      activeEvidence,
       layerToggles,
     }
-  }, [targetCoords, scanRadius, serviceMode, travelTimeMin, siteAnalysis, layerToggles])
+  }, [
+    targetCoords,
+    scanRadius,
+    serviceMode,
+    travelTimeMin,
+    siteAnalysis,
+    activeEvidence,
+    layerToggles,
+  ])
+
+  useEffect(() => {
+    if (!activeEvidence) return undefined
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        onClearEvidence?.()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [activeEvidence, onClearEvidence])
 
   // Initialize Mapbox GL JS instance, GeoJSON layers, and click-to-scan listeners.
   useEffect(() => {
@@ -630,6 +955,122 @@ function LiveMapboxCanvas({
         },
       })
 
+      // Evidence highlighting GeoJSON sources & layers above POIs
+      map.addSource(EVIDENCE_CATCHMENT_SOURCE_ID, {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      })
+      map.addLayer({
+        id: EVIDENCE_CATCHMENT_LINE_ID,
+        type: 'line',
+        source: EVIDENCE_CATCHMENT_SOURCE_ID,
+        paint: {
+          'line-color': '#fbbf24',
+          'line-width': 3,
+          'line-opacity': 0.9,
+        },
+      })
+
+      map.addSource(EVIDENCE_QUADRANT_SOURCE_ID, {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      })
+      map.addLayer({
+        id: EVIDENCE_QUADRANT_FILL_ID,
+        type: 'fill',
+        source: EVIDENCE_QUADRANT_SOURCE_ID,
+        paint: {
+          'fill-color': '#f59e0b',
+          'fill-opacity': 0.16,
+        },
+      })
+      map.addLayer({
+        id: EVIDENCE_QUADRANT_LINE_ID,
+        type: 'line',
+        source: EVIDENCE_QUADRANT_SOURCE_ID,
+        paint: {
+          'line-color': '#fbbf24',
+          'line-width': 2.25,
+          'line-dasharray': [3, 2],
+        },
+      })
+
+      map.addSource(EVIDENCE_LINES_SOURCE_ID, {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      })
+      map.addLayer({
+        id: EVIDENCE_LINES_LAYER_ID,
+        type: 'line',
+        source: EVIDENCE_LINES_SOURCE_ID,
+        paint: {
+          'line-color': '#fbbf24',
+          'line-width': 2.5,
+          'line-dasharray': [2, 2],
+          'line-opacity': 0.92,
+        },
+      })
+
+      map.addSource(EVIDENCE_PIN_SOURCE_ID, {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      })
+      map.addLayer({
+        id: EVIDENCE_PIN_RING_ID,
+        type: 'circle',
+        source: EVIDENCE_PIN_SOURCE_ID,
+        paint: {
+          'circle-radius': 17,
+          'circle-color': 'rgba(251, 191, 36, 0.16)',
+          'circle-stroke-width': 3,
+          'circle-stroke-color': '#fbbf24',
+        },
+      })
+
+      map.addSource(EVIDENCE_POIS_SOURCE_ID, {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      })
+      map.addLayer({
+        id: EVIDENCE_POIS_HALO_ID,
+        type: 'circle',
+        source: EVIDENCE_POIS_SOURCE_ID,
+        paint: {
+          'circle-radius': 14,
+          'circle-color': 'rgba(245, 158, 11, 0.28)',
+          'circle-stroke-width': 1.5,
+          'circle-stroke-color': '#fbbf24',
+        },
+      })
+      map.addLayer({
+        id: EVIDENCE_POIS_DOT_ID,
+        type: 'circle',
+        source: EVIDENCE_POIS_SOURCE_ID,
+        paint: {
+          'circle-radius': 7,
+          'circle-color': '#fbbf24',
+          'circle-stroke-width': 2,
+          'circle-stroke-color': '#020617',
+        },
+      })
+      map.addLayer({
+        id: EVIDENCE_POIS_LABEL_ID,
+        type: 'symbol',
+        source: EVIDENCE_POIS_SOURCE_ID,
+        layout: {
+          'text-field': ['get', 'label'],
+          'text-size': 11,
+          'text-offset': [0, -1.65],
+          'text-anchor': 'bottom',
+          'text-allow-overlap': true,
+        },
+        paint: {
+          'text-color': '#fef3c7',
+          'text-halo-color': '#020617',
+          'text-halo-width': 1.5,
+        },
+      })
+
       map.on('mouseenter', POIS_CIRCLE_ID, () => {
         map.getCanvas().style.cursor = 'pointer'
       })
@@ -675,6 +1116,7 @@ function LiveMapboxCanvas({
       })
 
       syncGeoJsonLayers(map, latestLayerStateRef.current)
+      syncEvidenceGeoJsonLayers(map, latestLayerStateRef.current)
     })
 
     const resizeObserver = new ResizeObserver(() => {
@@ -731,8 +1173,28 @@ function LiveMapboxCanvas({
         siteAnalysis,
         layerToggles,
       })
+      syncEvidenceGeoJsonLayers(
+        map,
+        {
+          activeEvidence,
+          targetCoords,
+          scanRadius,
+          serviceMode,
+          travelTimeMin,
+          siteAnalysis,
+        },
+        { fitCamera: Boolean(activeEvidence) },
+      )
     }
-  }, [targetCoords, scanRadius, serviceMode, travelTimeMin, siteAnalysis, layerToggles])
+  }, [
+    targetCoords,
+    scanRadius,
+    serviceMode,
+    travelTimeMin,
+    siteAnalysis,
+    activeEvidence,
+    layerToggles,
+  ])
 
   // Sync camera flyTo and commercial hotspot markers whenever cityData changes.
   useEffect(() => {
@@ -936,47 +1398,132 @@ function LiveMapboxCanvas({
         />
       </div>
 
-      {/* Bottom clickable commercial hotspot bar */}
-      {cityData?.hotspots?.length > 0 && (
-        <div className="pointer-events-none relative z-10 mt-auto p-3.5 sm:p-4">
-          <div className="pointer-events-auto rounded-xl border border-slate-800/90 bg-slate-950/90 p-2.5 shadow-2xl backdrop-blur-md">
-            <div className="mb-2 flex items-center justify-between gap-2 px-1">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
-                <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
-                {cityData.hotspots.length} Commercial Hotspots
-              </span>
-              <span className="text-[11px] text-slate-400">
-                Click a hotspot to fly &amp; scan
-              </span>
-            </div>
+      {/* Bottom overlays: Active Map Evidence Callout + Commercial Hotspots bar */}
+      {(activeEvidence || cityData?.hotspots?.length > 0) && (
+        <div className="pointer-events-none relative z-10 mt-auto space-y-2.5 p-3.5 sm:p-4">
+          {activeEvidence && (
+            <ActiveEvidenceCallout
+              activeEvidence={activeEvidence}
+              onClear={onClearEvidence}
+            />
+          )}
 
-            <div className="flex flex-wrap gap-1.5 pb-0.5">
-              {cityData.hotspots.map((hotspot) => {
-                const isActive = focusedHotspot?.name === hotspot.name
-                return (
-                  <button
-                    key={hotspot.name}
-                    type="button"
-                    onClick={() => onSelectHotspot?.(hotspot)}
-                    aria-pressed={isActive}
-                    className={`flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-xs transition focus:ring-2 focus:ring-emerald-500/40 focus:outline-none ${
-                      isActive
-                        ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200 ring-1 ring-emerald-500/30'
-                        : 'border-slate-800 bg-slate-900/80 text-slate-300 hover:border-slate-700 hover:bg-slate-800/80 hover:text-slate-100'
-                    }`}
-                  >
-                    <span className="font-medium">{hotspot.name}</span>
-                    <span className="rounded bg-slate-950/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-teal-300">
-                      {hotspot.opportunityScore}
-                    </span>
-                  </button>
-                )
-              })}
+          {cityData?.hotspots?.length > 0 && (
+            <div className="pointer-events-auto rounded-xl border border-slate-800/90 bg-slate-950/90 p-2.5 shadow-2xl backdrop-blur-md">
+              <div className="mb-2 flex items-center justify-between gap-2 px-1">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+                  <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                  {cityData.hotspots.length} Commercial Hotspots
+                </span>
+                <span className="text-[11px] text-slate-400">
+                  Click a hotspot to fly &amp; scan
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5 pb-0.5">
+                {cityData.hotspots.map((hotspot) => {
+                  const isActive = focusedHotspot?.name === hotspot.name
+                  return (
+                    <button
+                      key={hotspot.name}
+                      type="button"
+                      onClick={() => onSelectHotspot?.(hotspot)}
+                      aria-pressed={isActive}
+                      className={`flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-xs transition focus:ring-2 focus:ring-emerald-500/40 focus:outline-none ${
+                        isActive
+                          ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200 ring-1 ring-emerald-500/30'
+                          : 'border-slate-800 bg-slate-900/80 text-slate-300 hover:border-slate-700 hover:bg-slate-800/80 hover:text-slate-100'
+                      }`}
+                    >
+                      <span className="font-medium">{hotspot.name}</span>
+                      <span className="rounded bg-slate-950/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-teal-300">
+                        {hotspot.opportunityScore}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
     </section>
+  )
+}
+
+function ActiveEvidenceCallout({ activeEvidence, onClear }) {
+  const docs = activeEvidence.documents || []
+  const facts = activeEvidence.facts || []
+  const sourceRefs = Array.from(
+    new Set(facts.map((f) => f.source_ref).filter(Boolean)),
+  ).slice(0, 3)
+
+  return (
+    <div
+      role="status"
+      aria-label="Active map evidence callout"
+      className="pointer-events-auto rounded-xl border border-amber-500/45 bg-slate-950/92 p-3 shadow-2xl shadow-black/60 backdrop-blur-md"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+            <Sparkles className="h-3 w-3" aria-hidden="true" />
+            Active Map Evidence
+          </span>
+
+          {(activeEvidence.factIds || []).map((fid) => (
+            <span
+              key={fid}
+              className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-medium text-teal-300"
+            >
+              {fid}
+            </span>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onClear?.()}
+          aria-label="Clear active map evidence"
+          className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-300 transition hover:border-amber-500/40 hover:text-amber-200"
+        >
+          <X className="h-3 w-3" aria-hidden="true" />
+          <span>Clear</span>
+        </button>
+      </div>
+
+      <p className="mt-1.5 text-xs leading-relaxed text-slate-100">
+        {activeEvidence.text}
+      </p>
+
+      {docs.length > 0 && (
+        <div className="mt-2 rounded-lg border border-amber-500/25 bg-amber-950/20 px-2.5 py-1.5 text-[11px] text-amber-100">
+          <div className="flex items-center gap-1.5 font-medium text-amber-300">
+            <FileText className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span>{docs[0].authority}</span>
+          </div>
+          {docs[0].key_rules?.[0] && (
+            <p className="mt-0.5 text-[10.5px] text-amber-100/85">
+              {docs[0].key_rules[0]}
+            </p>
+          )}
+        </div>
+      )}
+
+      {sourceRefs.length > 0 && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
+          <span>Sources:</span>
+          {sourceRefs.map((ref) => (
+            <span
+              key={ref}
+              className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-slate-300"
+            >
+              {ref}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -997,6 +1544,8 @@ function MapPlaceholderFallback({
   onToggleLayer,
   targetCoords,
   siteAnalysis,
+  activeEvidence,
+  onClearEvidence,
   isAnalyzingSite,
   siteAnalysisError,
 }) {
@@ -1076,7 +1625,7 @@ function MapPlaceholderFallback({
       <div className="relative z-10 my-auto flex items-center justify-center py-6">
         <div className="w-full max-w-lg rounded-2xl border border-slate-800 bg-slate-950/90 p-6 text-center shadow-2xl shadow-black/50 backdrop-blur-md">
           <div className="mx-auto mb-3.5 flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-500/20 to-teal-500/10 text-emerald-400">
-            <Map className="h-6 w-6" aria-hidden="true" />
+            <MapIcon className="h-6 w-6" aria-hidden="true" />
           </div>
 
           <h2 className="text-base font-semibold tracking-tight text-slate-100 sm:text-lg">
@@ -1143,15 +1692,23 @@ function MapPlaceholderFallback({
       </div>
 
       {/* Bottom coordinate footer */}
-      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-        <span>Locentis Spatial Engine • FastAPI + OSM</span>
-        <span className="font-mono text-[11px] text-slate-500">
-          {cityData
-            ? serviceMode === 'delivery'
-              ? `DELIVERY: ${cityData.name.toUpperCase()} • ${travelTimeMin} MIN`
-              : `QUERY: ${cityData.name.toUpperCase()} • ${scanRadius}M`
-            : 'NO CITY SELECTED'}
-        </span>
+      <div className="relative z-10 space-y-2">
+        {activeEvidence && (
+          <ActiveEvidenceCallout
+            activeEvidence={activeEvidence}
+            onClear={onClearEvidence}
+          />
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+          <span>Locentis Spatial Engine • FastAPI + OSM</span>
+          <span className="font-mono text-[11px] text-slate-500">
+            {cityData
+              ? serviceMode === 'delivery'
+                ? `DELIVERY: ${cityData.name.toUpperCase()} • ${travelTimeMin} MIN`
+                : `QUERY: ${cityData.name.toUpperCase()} • ${scanRadius}M`
+              : 'NO CITY SELECTED'}
+          </span>
+        </div>
       </div>
     </section>
   )

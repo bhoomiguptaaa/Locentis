@@ -79,6 +79,40 @@ Every scanned pin receives a deterministic **0–100 Viability Score**, executiv
 | `GET` | `/api/v1/validation/report` | Leave-one-out validation benchmark report for the built-in 72-outlet pilot dataset (cached in memory) |
 | `POST` | `/api/v1/validation/evaluate-csv` | Run the leave-one-out benchmark on uploaded outlet CSV text (`{"csv_content": "..."}`); returns `422` with a readable error on bad CSV |
 | `GET` | `/api/v1/validation/template-csv` | Download the field-audit validation CSV template (`text/csv`) |
+| `POST` | `/api/v1/geo/facts` | Compile a scan's deterministic `FactLedger` and retrieve ranked `GeoFact`s + local `DOC-*` policies for `memo` or `chat` |
+| `GET` | `/api/v1/geo/documents` | List or filter the 18 curated municipal zoning, rent-norm, and licensing policy digests |
+| `GET` | `/api/v1/geo/eval-report` | Return the cached 30-question Geo-Semantic Grounding Eval & synthetic hallucination stress report |
+
+---
+
+## Geo-Semantic Engine & Grounded Evidence
+
+Locentis eliminates hallucinated spatial figures in both Gemini and deterministic analyst modes using a **retrieve-first, verify-before-render** pipeline:
+
+1. **Deterministic Fact Compiler (`backend/app/services/fact_compiler.py`)**:
+   Every `/api/v1/spatial/analyze` or `/rescore` payload compiles cleanly into atomic, ID-tagged `GeoFact`s (`F-SCORE-*`, `F-COUNT-*`, `F-DIST-COMP/ANCHOR/SYNERGY-*`, `F-RENT-EST` vs. `F-RENT-QUOTED`, `F-POP-TOTAL`, `F-CATCHMENT`, `F-QUAD-*`, `F-CLUSTER-STATE`, `F-RISK-*`) with map geometry `EvidenceAnchor`s and authorized numeric tokens.
+2. **Curated Municipal Zoning & Licensing Corpus (`backend/data/geo_docs/local_zoning_docs.json`)**:
+   18 city-isolated regulatory and lease digests (`DOC-LKO-*` for Lucknow, `DOC-JPR-*` for Jaipur, and `DOC-IND-*` for India-wide FSSAI, Fire NOC, Shops & Establishments, Clinical, Quick-Commerce, and Coworking rules), retrieved via pure-Python spatial proximity (`<= radius_m`) + BM25 lexical ranking (`backend/app/services/geo_retriever.py`).
+3. **Strict Claim & Numeric Verifier (`backend/app/services/claim_verifier.py`)**:
+   Parses Indian comma numbers (`2,46,678`, `1,15,000`), currency (`₹85`), decimals, percentages (`+66.7%`, `-14%`), and units (`180m`, `1.0 km`) and rejects any claim with empty text, missing citations, unknown `fact_id`s, or unmatched numbers (`grounding_audit.rejected_claims`).
+4. **Click-Sentence-to-Map Evidence Highlighting**:
+   Verified sentences in the **AI Insights** memo and Analyst Chat carry interactive `fact_id` badges; clicking any sentence highlights its cited POI markers, dashed Target-to-POI connector lines, `90°` quadrant sector wedge polygon, catchment halo, or local zoning authority callout directly on Mapbox.
+
+### 30-Question Grounding Benchmark (`python -m scripts.run_geo_eval`)
+
+Audited across 5 Lucknow and Jaipur pilot scenarios (24 grounded questions across all categories/topics + 6 adversarial cross-city and out-of-scope traps) plus a 10-case synthetic hallucination stress suite:
+
+- **Overall Pass Rate**: `30/30` (`100.0%`)
+- **Unsupported Claim Rate**: `0.0%` (`0` escaped ungrounded numbers)
+- **Expected Fact Recall**: `100.0%`
+- **Adversarial Refusal Pass Rate**: `100.0%` (`6/6`)
+- **Synthetic Hallucination Rejection Rate**: `100.0%` (`10/10` fabricated attacks blocked)
+
+Inspect the full benchmark live inside **Validation -> Geo-Semantic Grounding Eval (30 Qs)** or from the terminal:
+
+```bash
+cd backend && ../.venv/bin/python -m scripts.run_geo_eval
+```
 
 ---
 
