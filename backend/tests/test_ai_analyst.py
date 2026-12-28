@@ -159,11 +159,36 @@ def test_investment_memo_live_gemini_with_model_fallback(
 
     seen_models = []
     gemini_json = {
-        "executive_verdict": "Bengaluru Indiranagar scores strongly at LVI 69.2/100.",
-        "micro_location_thesis": "Indiranagar Metro Station (280m) anchors strong walk-in volume.",
-        "strengths": ["280m proximity to Indiranagar Metro Station"],
-        "risks": ["Third Wave Coffee sits 120m away"],
-        "mitigation_strategies": ["Focus storefront on NW quadrant commuters"],
+        "executive_verdict_claims": [
+            {
+                "text": "Bengaluru Indiranagar scores LVI 49.76/100 (Grade C) with ₹133/sq.ft/mo model rent estimate.",
+                "fact_ids": ["F-SCORE-LVI", "F-RENT-EST"],
+            }
+        ],
+        "micro_location_thesis_claims": [
+            {
+                "text": "Indiranagar Metro Station (280m) anchors walk-in volume across the NW quadrant (66.0/100).",
+                "fact_ids": ["F-DIST-ANCHOR-1", "F-QUAD-BEST"],
+            }
+        ],
+        "strengths": [
+            {
+                "text": "280m proximity to Indiranagar Metro Station drives transit footfall.",
+                "fact_ids": ["F-DIST-ANCHOR-1"],
+            }
+        ],
+        "risks": [
+            {
+                "text": "Third Wave Coffee sits 120m away near the pin.",
+                "fact_ids": ["F-DIST-COMP-1"],
+            }
+        ],
+        "mitigation_strategies": [
+            {
+                "text": "Focus storefront visibility toward the NW quadrant (1 anchor, 0 competitors).",
+                "fact_ids": ["F-QUAD-BEST"],
+            }
+        ],
         "recommended_concepts": [
             {
                 "title": "Roastery Express",
@@ -212,7 +237,9 @@ def test_investment_memo_live_gemini_with_model_fallback(
     assert seen_models == ["gemini-4-hydrogen", "gemini-3.5-flash-lite"]
     assert body["source"] == "live-gemini"
     assert body["model"] == "gemini-3.5-flash-lite"
-    assert body["executive_verdict"] == gemini_json["executive_verdict"]
+    assert body["executive_verdict"] == gemini_json["executive_verdict_claims"][0]["text"]
+    assert body["grounding_audit"]["rejected_claims_count"] == 0
+    assert len(body["verified_claims"]) == 5
 
 
 def test_chat_deterministic_and_live_gemini_modes(
@@ -245,6 +272,14 @@ def test_chat_deterministic_and_live_gemini_modes(
     def fake_chat_transport(request: httpx.Request) -> httpx.Response:
         payload = json.loads(request.content.decode("utf-8"))
         assert len(payload["contents"]) == 3  # 2 history turns + current question
+        chat_claims = {
+            "claims": [
+                {
+                    "text": "Indiranagar Metro Station at 280m supports footfall alongside the ₹133/sq.ft/mo model rent estimate.",
+                    "fact_ids": ["F-DIST-ANCHOR-1", "F-RENT-EST"],
+                }
+            ]
+        }
         return httpx.Response(
             200,
             json={
@@ -253,7 +288,7 @@ def test_chat_deterministic_and_live_gemini_modes(
                         "content": {
                             "parts": [
                                 {
-                                    "text": "Indiranagar Metro Station at 280m justifies the ₹115/sq.ft/mo rent baseline."
+                                    "text": json.dumps(chat_claims)
                                 }
                             ]
                         }
@@ -285,4 +320,7 @@ def test_chat_deterministic_and_live_gemini_modes(
     live_body = live_chat.json()
     assert live_body["source"] == "live-gemini"
     assert live_body["model"] == "gemini-4-hydrogen"
-    assert "Indiranagar Metro Station (280m)" in live_body["citations"]
+    assert "F-DIST-ANCHOR-1" in live_body["citations"]
+    assert "F-RENT-EST" in live_body["citations"]
+    assert live_body["grounding_audit"]["rejected_claims_count"] == 0
+    assert len(live_body["verified_claims"]) == 1

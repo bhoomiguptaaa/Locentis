@@ -7,6 +7,13 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
+from app.models.geo_semantic_schemas import (
+    FactLedger,
+    GeoFact,
+    GroundingAudit,
+    RejectedClaim,
+    VerifiedClaim,
+)
 from app.models.schemas import (
     AiChatMessage,
     AiChatResponse,
@@ -20,6 +27,14 @@ from app.models.schemas import (
     SavedSiteDetail,
     SiteAnalyzeResponse,
     SiteTradeoff,
+)
+from app.services.claim_verifier import verify_claim_batch
+from app.services.geo_retriever import (
+    _tokenize,
+    build_fact_ledger,
+    compute_bm25_scores,
+    detect_city_slug,
+    retrieve_relevant_facts,
 )
 
 DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen"
@@ -124,6 +139,14 @@ CATEGORY_CONCEPTS: Dict[str, List[Tuple[str, str]]] = {
     ],
 }
 
+MEMO_REQUIRED_SECTIONS: Tuple[str, ...] = (
+    "executive_verdict",
+    "micro_location_thesis",
+    "strengths",
+    "risks",
+    "mitigation_strategies",
+)
+
 
 def get_gemini_api_key() -> str:
     """Return configured Gemini API key, treating blank or placeholder values as unset."""
@@ -146,92 +169,22 @@ def get_ai_status() -> AiStatusResponse:
     )
 
 
-def _format_poi_list(pois: List[NormalizedPOI], limit: int = 5) -> str:
-    if not pois:
-        return "None detected within radius"
-    return "; ".join(
-        f"{p.name} ({p.osm_type}, {int(round(p.distance_m))}m)"
-        for p in pois[:limit]
-    )
-
-
 def _format_rent_number(value: float) -> str:
-    """Render rent figures without trailing .0 for readable ₹ citations."""
+    """Render rent figures without trailing .0 for readable INR citations."""
     numeric = float(value)
     if numeric.is_integer():
         return str(int(numeric))
     return f"{numeric:g}"
 
 
-def _rent_grounding_line(rent: Any) -> str:
-    """Describe rent with an explicit model-estimate vs. user-quoted label."""
-    effective = getattr(rent, "effective_rent_inr_sqft", None)
-    if effective is None:
-        effective = rent.mid
-    effective_str = _format_rent_number(effective)
-    if getattr(rent, "source", "model_estimate") == "user_quoted":
-        delta = getattr(rent, "delta_vs_estimate_pct", None)
-        delta_txt = (
-            f", {delta:+.1f}% vs. ₹{rent.mid}/sq.ft/mo model estimate"
-            if delta is not None
-            else f" vs. ₹{rent.mid}/sq.ft/mo model estimate"
+def _build_facts_prompt_block(facts: List[GeoFact]) -> str:
+    """Format retrieved GeoFacts as ID-tagged evidence bullets for LLM grounding."""
+    lines = []
+    for fact in facts:
+        lines.append(
+            f"[{fact.fact_id}] ({fact.category}, ref={fact.source_ref}) {fact.statement}"
         )
-        return (
-            f"User-Quoted Rent (landlord quote): ₹{effective_str}/sq.ft/mo{delta_txt} "
-            f"(model range ₹{rent.min}–₹{rent.max}, {rent.city_tier}) — {rent.disclaimer}"
-        )
-    return (
-        f"Model Estimated Rent (NOT a landlord quote): ₹{rent.min}–₹{rent.max}/sq.ft/mo "
-        f"(Mid ₹{rent.mid}, {rent.city_tier}) — {rent.disclaimer}"
-    )
-
-
-def _build_site_grounding_context(site: SiteAnalyzeResponse) -> str:
-    scoring = site.scoring
-    sub = scoring.factor_breakdown.sub_scores
-    rent = scoring.estimated_rent_inr_sqft
-    city_label = site.location.city_name or "Indian Urban Location"
-    category_label = CATEGORY_LABELS.get(site.business_category, site.business_category)
-
-    quadrant_lines = ", ".join(
-        f"{q_name}: anchors={q.demand_anchors}, competitors={q.competitors}, net_index={q.net_opportunity_index}"
-        for q_name, q in scoring.quadrants.items()
-    )
-    pop = scoring.population
-    pop_line = (
-        f"Catchment Population ({pop.source}, {pop.dataset_year}): ~{pop.estimated_population:,} "
-        f"residents ({pop.density_per_sqkm:,} people/km², tier={pop.density_tier}, "
-        f"cells_sampled={pop.cells_sampled})"
-        if pop is not None
-        else "Catchment Population: unavailable"
-    )
-
-    return "\n".join(
-        [
-            f"Target Site: {city_label}, India (lat={site.location.lat:.5f}, lng={site.location.lng:.5f})",
-            f"Category: {category_label} ({site.business_category}) | Radius: {site.radius_m}m",
-            f"Locentis Viability Index (LVI): {scoring.viability_score}/100 (Grade {scoring.grade}, Confidence: {scoring.confidence})",
-            pop_line,
-            (
-                f"Sub-Scores (0-100): Demand Pull={sub.demand_pull}, "
-                f"Competitive Headroom={sub.competitive_headroom}, "
-                f"Ecosystem Synergy={sub.ecosystem_synergy}, "
-                f"Accessibility={sub.accessibility}"
-            ),
-            (
-                f"Cannibalization (<200m rivals): {scoring.factor_breakdown.cannibalization_count} "
-                f"(penalty={scoring.factor_breakdown.cannibalization_penalty} pts)"
-            ),
-            f"Risk Flags: {', '.join(scoring.risk_flags) if scoring.risk_flags else 'None'}",
-            f"Directional Quadrants: {quadrant_lines}",
-            f"Recommended Micro-Direction: {scoring.recommended_micro_direction} — {scoring.micro_direction_rationale}",
-            _rent_grounding_line(rent),
-            f"POI Counts: competitors={site.counts.competitors}, demand_anchors={site.counts.demand_anchors}, complementary={site.counts.complementary}, total={site.counts.total}",
-            f"Nearest Competitors: {_format_poi_list(site.pois.competitors)}",
-            f"Nearest Demand Anchors: {_format_poi_list(site.pois.demand_anchors)}",
-            f"Nearest Complementary POIs: {_format_poi_list(site.pois.complementary)}",
-        ]
-    )
+    return "\n".join(lines)
 
 
 async def _call_gemini(
@@ -295,42 +248,92 @@ def _clean_json_text(raw_text: str) -> str:
     return cleaned.strip()
 
 
-def _parse_memo_json(
-    raw_text: str,
-    model_used: str,
-) -> Optional[AiMemoResponse]:
-    if not raw_text:
-        return None
-    try:
-        data = json.loads(_clean_json_text(raw_text))
-        if not isinstance(data, dict):
-            return None
-        return AiMemoResponse(
-            executive_verdict=str(data["executive_verdict"]).strip(),
-            micro_location_thesis=str(data["micro_location_thesis"]).strip(),
-            strengths=[str(s).strip() for s in data["strengths"] if str(s).strip()][:4],
-            risks=[str(r).strip() for r in data["risks"] if str(r).strip()][:4],
-            mitigation_strategies=[
-                str(m).strip() for m in data["mitigation_strategies"] if str(m).strip()
-            ][:4],
-            recommended_concepts=[
-                RecommendedConcept(**item) for item in data["recommended_concepts"][:3]
-            ],
-            launch_roadmap_90d=[
-                RoadmapPhase(**phase) for phase in data["launch_roadmap_90d"][:3]
-            ],
-            source="live-gemini",
-            model=model_used,
+def _default_concepts_and_roadmap(
+    site: SiteAnalyzeResponse,
+) -> Tuple[List[RecommendedConcept], List[RoadmapPhase]]:
+    scoring = site.scoring
+    rent = scoring.estimated_rent_inr_sqft
+    city_label = site.location.city_name or "this Indian catchment"
+    cat_label = CATEGORY_LABELS.get(site.business_category, site.business_category)
+
+    nearest_anchor = site.pois.demand_anchors[0] if site.pois.demand_anchors else None
+    nearest_syn = site.pois.complementary[0] if site.pois.complementary else None
+    best_q = scoring.recommended_micro_direction
+    best_q_metrics = scoring.quadrants[best_q]
+
+    rent_effective = (
+        rent.effective_rent_inr_sqft
+        if rent.effective_rent_inr_sqft is not None
+        else float(rent.mid)
+    )
+    rent_effective_str = _format_rent_number(rent_effective)
+    rent_is_quoted = rent.source == "user_quoted"
+
+    concept_templates = CATEGORY_CONCEPTS.get(
+        site.business_category,
+        CATEGORY_CONCEPTS["cafe_fnb"],
+    )
+    anchor_ref = nearest_anchor.name if nearest_anchor else f"{best_q} catchment"
+    concepts = [
+        RecommendedConcept(
+            title=title,
+            target_audience=audience,
+            positioning_why=(
+                f"Captures {cat_label} demand flowing from {anchor_ref} while targeting "
+                f"the {best_q} micro-direction ({best_q_metrics.net_opportunity_index}/100 gap) at "
+                f"{'user-quoted ' if rent_is_quoted else 'model-estimated '}₹{rent_effective_str}/sq.ft/mo."
+            ),
         )
-    except Exception:
-        return None
+        for title, audience in concept_templates
+    ]
+
+    roadmap = [
+        RoadmapPhase(
+            phase="Days 1–30: Site Audit & Lease Lock",
+            focus="Physical footfall validation in target quadrant",
+            actions=[
+                f"Run peak weekday/weekend footfall counts along the {best_q} approach toward {anchor_ref}.",
+                (
+                    f"Reconcile the user-quoted ₹{rent_effective_str}/sq.ft/mo against the "
+                    f"₹{rent.min}–₹{rent.max}/sq.ft/mo ({rent.city_tier}) model estimate."
+                    if rent_is_quoted
+                    else f"Collect landlord lease quotes and benchmark against ₹{rent.min}–₹{rent.max}/sq.ft/mo ({rent.city_tier}) model estimate."
+                ),
+            ],
+        ),
+        RoadmapPhase(
+            phase="Days 31–60: Fit-Out & Pre-Launch Seeding",
+            focus="Compact unit buildout & hyperlocal awareness",
+            actions=[
+                "Complete store fit-out, FSSAI/municipal licensing, and QR/UPI checkout readiness.",
+                (
+                    f"Launch geo-fenced opening offers targeting commuters passing {nearest_syn.name}."
+                    if nearest_syn
+                    else f"Seed hyperlocal geo-targeted previews within {site.radius_m}m across {city_label}."
+                ),
+            ],
+        ),
+        RoadmapPhase(
+            phase="Days 61–90: Grand Opening & Retention",
+            focus="Conversion velocity & repeat frequency",
+            actions=[
+                "Track morning vs. evening ticket mix and refine peak staffing hours.",
+                "Monitor 30-day repeat customer share and neighborhood catchment ROI.",
+            ],
+        ),
+    ]
+    return concepts, roadmap
 
 
-def _build_deterministic_memo(site: SiteAnalyzeResponse) -> AiMemoResponse:
+def _build_deterministic_memo_claim_specs(
+    site: SiteAnalyzeResponse,
+    fact_map: Dict[str, GeoFact],
+) -> List[Dict[str, Any]]:
+    """Build deterministic claim payloads strictly grounded in retrieved GeoFacts."""
     scoring = site.scoring
     sub = scoring.factor_breakdown.sub_scores
     rent = scoring.estimated_rent_inr_sqft
-    city_label = site.location.city_name or "this Indian catchment"
+    city_label = (site.location.city_name or "Indian Market Site").strip()
     cat_label = CATEGORY_LABELS.get(site.business_category, site.business_category)
 
     nearest_comp = site.pois.competitors[0] if site.pois.competitors else None
@@ -340,15 +343,38 @@ def _build_deterministic_memo(site: SiteAnalyzeResponse) -> AiMemoResponse:
     best_q = scoring.recommended_micro_direction
     best_q_metrics = scoring.quadrants[best_q]
 
-    anchor_phrase = (
-        f"anchored by {nearest_anchor.name} ({int(round(nearest_anchor.distance_m))}m)"
-        if nearest_anchor
-        else "with sparse nearby major transit/institutional anchors"
-    )
-    comp_phrase = (
-        f"nearest direct rival {nearest_comp.name} sits {int(round(nearest_comp.distance_m))}m away"
-        if nearest_comp
-        else "zero direct competitors mapped inside the radius"
+    catchment_fact = fact_map.get("F-CATCHMENT")
+    if catchment_fact and catchment_fact.values.get("service_mode") == "delivery":
+        catch_phrase = (
+            f"{catchment_fact.values.get('travel_time_min')}-min delivery isochrone "
+            f"({catchment_fact.values.get('area_sqkm')} km²)"
+        )
+    else:
+        catch_phrase = f"{site.radius_m}m walk-in radius"
+
+    claims: List[Dict[str, Any]] = []
+
+    # --- Section 1: Executive Verdict ---
+    verdict_1_ids = ["F-SCORE-LVI"]
+    if "F-CATCHMENT" in fact_map:
+        verdict_1_ids.append("F-CATCHMENT")
+    if nearest_anchor and "F-DIST-ANCHOR-1" in fact_map:
+        verdict_1_ids.append("F-DIST-ANCHOR-1")
+        anchor_phrase = (
+            f"anchored by {nearest_anchor.name} ({int(round(nearest_anchor.distance_m))}m)"
+        )
+    else:
+        anchor_phrase = "with modest nearby transit or institutional anchor density"
+
+    claims.append(
+        {
+            "section": "executive_verdict",
+            "fact_ids": verdict_1_ids,
+            "text": (
+                f"Target pin in {city_label} scores {scoring.viability_score}/100 (Grade {scoring.grade}, "
+                f"{scoring.confidence} confidence) for {cat_label} within {catch_phrase}, {anchor_phrase}."
+            ),
+        }
     )
 
     rent_effective = (
@@ -357,191 +383,523 @@ def _build_deterministic_memo(site: SiteAnalyzeResponse) -> AiMemoResponse:
         else float(rent.mid)
     )
     rent_effective_str = _format_rent_number(rent_effective)
-    rent_is_quoted = rent.source == "user_quoted"
+    rent_is_quoted = rent.source == "user_quoted" and "F-RENT-QUOTED" in fact_map
+
     if rent_is_quoted:
         delta = rent.delta_vs_estimate_pct or 0.0
         if delta > 0:
-            rent_position = f"{abs(delta):.1f}% above the local ₹{rent.mid}/sq.ft/mo model estimate"
+            rent_pos = f"{abs(delta):.1f}% above the ₹{rent.mid}/sq.ft/mo model estimate"
         elif delta < 0:
-            rent_position = f"{abs(delta):.1f}% below the local ₹{rent.mid}/sq.ft/mo model estimate"
+            rent_pos = f"{abs(delta):.1f}% below the ₹{rent.mid}/sq.ft/mo model estimate"
         else:
-            rent_position = f"in line with the local ₹{rent.mid}/sq.ft/mo model estimate"
-        rent_exec_phrase = (
-            f"User-quoted lease rent of ₹{rent_effective_str}/sq.ft/mo is {rent_position}"
+            rent_pos = f"in line with the ₹{rent.mid}/sq.ft/mo model estimate"
+
+        claims.append(
+            {
+                "section": "executive_verdict",
+                "fact_ids": ["F-RENT-QUOTED", "F-RENT-EST", "F-QUAD-BEST"],
+                "text": (
+                    f"User-quoted lease rent of ₹{rent_effective_str}/sq.ft/mo is {rent_pos}, "
+                    f"favoring execution around the {best_q} micro-quadrant."
+                ),
+            }
         )
     else:
-        rent_exec_phrase = (
-            f"Model estimated commercial rent averages ₹{rent.mid}/sq.ft/mo (₹{rent.min}–₹{rent.max}) — "
-            f"no landlord quote entered, so treat this as a model estimate only"
+        claims.append(
+            {
+                "section": "executive_verdict",
+                "fact_ids": ["F-RENT-EST", "F-QUAD-BEST"],
+                "text": (
+                    f"Model estimated commercial rent averages ₹{rent.mid}/sq.ft/mo "
+                    f"(₹{rent.min}–₹{rent.max}; model estimate only, not a landlord quote), "
+                    f"favoring positioning toward the {best_q} micro-quadrant."
+                ),
+            }
         )
 
-    executive_verdict = (
-        f"Target pin in {city_label} scores {scoring.viability_score}/100 (Grade {scoring.grade}, "
-        f"{scoring.confidence} confidence) for {cat_label} within {site.radius_m}m, {anchor_phrase}. "
-        f"{rent_exec_phrase}, favoring disciplined unit economics around the {best_q} micro-quadrant."
-    )
-
-    syn_phrase = (
-        f"Adjacent cross-footfall from {nearest_syn.name} ({int(round(nearest_syn.distance_m))}m) "
-        f"lifts ecosystem synergy ({sub.ecosystem_synergy}/100)."
-        if nearest_syn
-        else f"Ecosystem synergy stands at {sub.ecosystem_synergy}/100 across {site.counts.complementary} complementary POIs."
-    )
-
-    anchor_thesis_phrase = (
-        f"led by {nearest_anchor.name} ({int(round(nearest_anchor.distance_m))}m)"
-        if nearest_anchor
-        else "with limited mapped anchor concentration"
-    )
-    pop = scoring.population
-    pop_thesis_phrase = (
-        f" Catchment population totals ~{pop.estimated_population:,} residents "
-        f"({pop.density_per_sqkm:,} people/km²)."
-        if pop is not None
-        else ""
-    )
-    micro_location_thesis = (
-        f"Within {site.radius_m}m of ({site.location.lat:.4f}°, {site.location.lng:.4f}°), "
-        f"{site.counts.demand_anchors} demand anchors ({anchor_thesis_phrase}) generate a {sub.demand_pull}/100 Demand Pull while "
-        f"{comp_phrase} ({site.counts.competitors} total rivals). "
-        f"The {best_q} quadrant scores {best_q_metrics.net_opportunity_index}/100 net opportunity "
-        f"({best_q_metrics.demand_anchors} anchors vs. {best_q_metrics.competitors} competitors). "
-        f"{syn_phrase}{pop_thesis_phrase}"
-    )
-
-    strengths: List[str] = []
-    if pop is not None and pop.density_tier in ("very_high", "high"):
-        strengths.append(
-            f"Dense catchment headcount of ~{pop.estimated_population:,} residents ({pop.density_per_sqkm:,} people/km²) anchors sustained order volume."
+    # --- Section 2: Micro-Location Thesis ---
+    thesis_1_ids = [
+        fid
+        for fid in (
+            "F-CATCHMENT",
+            "F-COUNT-ANCHOR",
+            "F-SCORE-DEMAND",
+            "F-COUNT-COMP",
         )
-    if nearest_anchor:
-        strengths.append(
-            f"Primary footfall driver {nearest_anchor.name} ({nearest_anchor.osm_type}) is {int(round(nearest_anchor.distance_m))}m from the pin (Demand Pull {sub.demand_pull}/100)."
-        )
-    else:
-        strengths.append(
-            f"Accessibility balance ({sub.accessibility}/100) supports neighborhood convenience positioning."
-        )
-
-    strengths.append(
-        f"{best_q} quadrant offers the cleanest demand-to-competition gap ({best_q_metrics.net_opportunity_index}/100 net index)."
-    )
-
-    if nearest_syn:
-        strengths.append(
-            f"Cross-visitation potential alongside {nearest_syn.name} ({int(round(nearest_syn.distance_m))}m) and {site.counts.complementary} complementary venues."
-        )
-    else:
-        strengths.append(
-            f"Competitive headroom of {sub.competitive_headroom}/100 leaves room for differentiated {cat_label} positioning."
-        )
-
-    risks: List[str] = []
-    if "HYPER_LOCAL_CANNIBALIZATION" in scoring.risk_flags and nearest_comp:
-        risks.append(
-            f"Hyper-local cannibalization: {nearest_comp.name} sits {int(round(nearest_comp.distance_m))}m away (within 200m), applying a -{scoring.factor_breakdown.cannibalization_penalty} pt headroom penalty."
-        )
-    elif nearest_comp:
-        risks.append(
-            f"Competitive pressure from {nearest_comp.name} ({int(round(nearest_comp.distance_m))}m) and {site.counts.competitors - 1} other category rivals."
-        )
-
-    if "LOW_ANCHOR_DENSITY" in scoring.risk_flags:
-        risks.append(
-            f"Low anchor density ({site.counts.demand_anchors} mapped anchors) requires proactive digital discovery rather than relying purely on walk-ins."
-        )
-    if "SATURATED_CATCHMENT" in scoring.risk_flags:
-        risks.append(
-            f"Saturated catchment ({site.counts.competitors} competitors) may compress customer acquisition margins."
-        )
-    if "SPARSE_OSM_DATA" in scoring.risk_flags:
-        risks.append(
-            f"Sparse OpenStreetMap coverage ({site.counts.total} POIs mapped); field verification is advised before lease lock-in."
-        )
-    if not risks:
-        risks.append(
-            f"{'User-quoted lease' if rent_is_quoted else 'Model rent benchmark'} at "
-            f"₹{rent_effective_str}/sq.ft/mo ({rent.city_tier}) requires strong peak-hour throughput."
-        )
-
-    mitigation_strategies = [
-        f"Prioritize storefront signage and street-facing frontage oriented toward the {best_q} quadrant ({best_q_metrics.demand_anchors} anchors).",
-        (
-            f"Keep fixed lease outlay at or below your quoted ₹{rent_effective_str}/sq.ft/mo to protect payback."
-            if rent_is_quoted
-            else f"Keep fixed lease outlay near or below the ₹{rent.mid}/sq.ft/mo model estimate by optimizing compact back-of-house footprint."
-        ),
-        (
-            f"Differentiate product mix and loyalty pricing away from {nearest_comp.name}'s core hours."
-            if nearest_comp
-            else f"Pair walk-in conversion with UPI loyalty and local delivery radius expansion across {city_label}."
-        ),
+        if fid in fact_map
     ]
+    if nearest_anchor and "F-DIST-ANCHOR-1" in fact_map:
+        thesis_1_ids.append("F-DIST-ANCHOR-1")
+        anchor_thesis = f"led by {nearest_anchor.name} ({int(round(nearest_anchor.distance_m))}m)"
+    else:
+        anchor_thesis = "with limited mapped anchor concentration"
 
-    concept_templates = CATEGORY_CONCEPTS.get(
-        site.business_category,
-        CATEGORY_CONCEPTS["cafe_fnb"],
-    )
-    anchor_ref = nearest_anchor.name if nearest_anchor else f"{best_q} catchment"
-    recommended_concepts = [
-        RecommendedConcept(
-            title=title,
-            target_audience=audience,
-            positioning_why=(
-                f"Captures {cat_label} demand flowing from {anchor_ref} while targeting "
-                f"the {best_q} micro-direction ({best_q_metrics.net_opportunity_index}/100 gap) at "
-                f"{'quoted ' if rent_is_quoted else 'estimated '}₹{rent_effective_str}/sq.ft/mo."
+    if nearest_comp and "F-DIST-COMP-1" in fact_map:
+        thesis_1_ids.append("F-DIST-COMP-1")
+        comp_thesis = (
+            f"nearest direct rival {nearest_comp.name} sits "
+            f"{int(round(nearest_comp.distance_m))}m away"
+        )
+    else:
+        comp_thesis = "zero direct competitors mapped inside the catchment"
+
+    claims.append(
+        {
+            "section": "micro_location_thesis",
+            "fact_ids": thesis_1_ids or ["F-SCORE-LVI"],
+            "text": (
+                f"Across {catch_phrase}, {site.counts.demand_anchors} demand anchors ({anchor_thesis}) "
+                f"generate a {sub.demand_pull}/100 Demand Pull while {comp_thesis} "
+                f"({site.counts.competitors} total rivals)."
             ),
-        )
-        for title, audience in concept_templates
-    ]
+        }
+    )
 
-    launch_roadmap_90d = [
-        RoadmapPhase(
-            phase="Days 1–30: Site Audit & Lease Lock",
-            focus="Physical footfall validation in target quadrant",
-            actions=[
-                f"Run peak weekday/weekend footfall counts along the {best_q} approach toward {anchor_ref}.",
-                (
-                    f"Reconcile the user-quoted ₹{rent_effective_str}/sq.ft/mo against the "
-                    f"₹{rent.min}–₹{rent.max}/sq.ft/mo ({rent.city_tier}) model benchmark."
-                    if rent_is_quoted
-                    else f"Collect actual landlord quotes and benchmark against ₹{rent.min}–₹{rent.max}/sq.ft/mo ({rent.city_tier}) model estimate."
+    thesis_2_ids = ["F-QUAD-BEST", "F-SCORE-SYNERGY", "F-COUNT-SYNERGY"]
+    if nearest_syn and "F-DIST-SYNERGY-1" in fact_map:
+        thesis_2_ids.append("F-DIST-SYNERGY-1")
+        syn_phrase = (
+            f"Adjacent cross-footfall from {nearest_syn.name} ({int(round(nearest_syn.distance_m))}m) "
+            f"lifts ecosystem synergy to {sub.ecosystem_synergy}/100."
+        )
+    else:
+        syn_phrase = (
+            f"Ecosystem synergy stands at {sub.ecosystem_synergy}/100 across "
+            f"{site.counts.complementary} complementary POIs."
+        )
+
+    claims.append(
+        {
+            "section": "micro_location_thesis",
+            "fact_ids": [fid for fid in thesis_2_ids if fid in fact_map],
+            "text": (
+                f"The {best_q} quadrant scores {best_q_metrics.net_opportunity_index}/100 net opportunity "
+                f"({best_q_metrics.demand_anchors} anchors vs. {best_q_metrics.competitors} competitors). "
+                f"{syn_phrase}"
+            ),
+        }
+    )
+
+    pop = scoring.population
+    if pop is not None and "F-POP-TOTAL" in fact_map:
+        claims.append(
+            {
+                "section": "micro_location_thesis",
+                "fact_ids": ["F-POP-TOTAL"],
+                "text": (
+                    f"Catchment population totals ~{pop.estimated_population:,} residents "
+                    f"({pop.density_per_sqkm:,} people/km², {pop.density_tier} tier)."
                 ),
-            ],
-        ),
-        RoadmapPhase(
-            phase="Days 31–60: Fit-Out & Pre-Launch Seeding",
-            focus="Compact unit buildout & hyperlocal awareness",
-            actions=[
-                f"Complete store fit-out, FSSAI/municipal licensing, and QR/UPI checkout readiness.",
-                (
-                    f"Launch geo-fenced opening offers targeting commuters passing {nearest_syn.name}."
-                    if nearest_syn
-                    else f"Seed hyperlocal geo-targeted previews within {site.radius_m}m."
+            }
+        )
+
+    doc_facts = [f for f in fact_map.values() if f.category == "zoning_doc"]
+    if doc_facts:
+        lead_doc = doc_facts[0]
+        claims.append(
+            {
+                "section": "micro_location_thesis",
+                "fact_ids": [lead_doc.fact_id],
+                "text": f"Local policy context ({lead_doc.fact_id}): {lead_doc.values.get('title', lead_doc.evidence.label)}.",
+            }
+        )
+
+    # --- Section 3: Strengths ---
+    strength_specs: List[Dict[str, Any]] = []
+    if pop is not None and pop.density_tier in ("very_high", "high") and "F-POP-TOTAL" in fact_map:
+        strength_specs.append(
+            {
+                "section": "strengths",
+                "fact_ids": ["F-POP-TOTAL"],
+                "text": (
+                    f"Dense catchment headcount of ~{pop.estimated_population:,} residents "
+                    f"({pop.density_per_sqkm:,} people/km²) supports sustained demand volume."
                 ),
-            ],
-        ),
-        RoadmapPhase(
-            phase="Days 61–90: Grand Opening & Retention",
-            focus="Conversion velocity & repeat frequency",
-            actions=[
-                "Track morning vs. evening ticket mix and refine peak staffing hours.",
-                "Monitor 30-day repeat customer share and neighborhood delivery radius ROI.",
-            ],
-        ),
-    ]
+            }
+        )
+    if nearest_anchor and "F-DIST-ANCHOR-1" in fact_map:
+        strength_specs.append(
+            {
+                "section": "strengths",
+                "fact_ids": ["F-DIST-ANCHOR-1", "F-SCORE-DEMAND"],
+                "text": (
+                    f"Primary footfall driver {nearest_anchor.name} ({nearest_anchor.osm_type}) sits "
+                    f"{int(round(nearest_anchor.distance_m))}m away (Demand Pull {sub.demand_pull}/100)."
+                ),
+            }
+        )
+    else:
+        strength_specs.append(
+            {
+                "section": "strengths",
+                "fact_ids": ["F-SCORE-ACCESS"],
+                "text": (
+                    f"Accessibility balance ({sub.accessibility}/100) supports neighborhood "
+                    f"convenience positioning for {cat_label}."
+                ),
+            }
+        )
+
+    strength_specs.append(
+        {
+            "section": "strengths",
+            "fact_ids": ["F-QUAD-BEST"],
+            "text": (
+                f"{best_q} quadrant offers the cleanest demand-to-competition gap "
+                f"({best_q_metrics.net_opportunity_index}/100 net index)."
+            ),
+        }
+    )
+
+    if nearest_syn and "F-DIST-SYNERGY-1" in fact_map and "F-COUNT-SYNERGY" in fact_map:
+        strength_specs.append(
+            {
+                "section": "strengths",
+                "fact_ids": ["F-DIST-SYNERGY-1", "F-COUNT-SYNERGY"],
+                "text": (
+                    f"Cross-visitation potential alongside {nearest_syn.name} "
+                    f"({int(round(nearest_syn.distance_m))}m) and {site.counts.complementary} complementary venues."
+                ),
+            }
+        )
+    else:
+        strength_specs.append(
+            {
+                "section": "strengths",
+                "fact_ids": ["F-SCORE-COMP"],
+                "text": (
+                    f"Competitive headroom of {sub.competitive_headroom}/100 leaves room for "
+                    f"differentiated {cat_label} positioning."
+                ),
+            }
+        )
+    claims.extend(strength_specs[:3])
+
+    # --- Section 4: Risks ---
+    risk_specs: List[Dict[str, Any]] = []
+    risk_facts = [f for f in fact_map.values() if f.category == "risk"]
+    for rf in risk_facts[:3]:
+        flag = str(rf.values.get("flag", ""))
+        if flag == "HYPER_LOCAL_CANNIBALIZATION" and nearest_comp and "F-DIST-COMP-1" in fact_map:
+            risk_specs.append(
+                {
+                    "section": "risks",
+                    "fact_ids": [rf.fact_id, "F-DIST-COMP-1"],
+                    "text": (
+                        f"Hyper-local cannibalization: nearest rival {nearest_comp.name} sits "
+                        f"{int(round(nearest_comp.distance_m))}m away, applying a "
+                        f"-{scoring.factor_breakdown.cannibalization_penalty} pt headroom penalty."
+                    ),
+                }
+            )
+        else:
+            risk_specs.append(
+                {
+                    "section": "risks",
+                    "fact_ids": [rf.fact_id],
+                    "text": rf.statement,
+                }
+            )
+
+    if not risk_specs:
+        if nearest_comp and "F-DIST-COMP-1" in fact_map and "F-COUNT-COMP" in fact_map:
+            risk_specs.append(
+                {
+                    "section": "risks",
+                    "fact_ids": ["F-DIST-COMP-1", "F-COUNT-COMP"],
+                    "text": (
+                        f"Competitive overlap with {nearest_comp.name} ({int(round(nearest_comp.distance_m))}m) "
+                        f"across {site.counts.competitors} category rivals inside the catchment."
+                    ),
+                }
+            )
+        if rent_is_quoted:
+            risk_specs.append(
+                {
+                    "section": "risks",
+                    "fact_ids": ["F-RENT-QUOTED"],
+                    "text": (
+                        f"User-quoted lease commitment at ₹{rent_effective_str}/sq.ft/mo "
+                        f"requires disciplined peak-hour order velocity."
+                    ),
+                }
+            )
+        else:
+            risk_specs.append(
+                {
+                    "section": "risks",
+                    "fact_ids": ["F-RENT-EST"],
+                    "text": (
+                        f"Model rent estimate of ₹{rent.min}–₹{rent.max}/sq.ft/mo is unverified "
+                        f"against an actual landlord quote and should be field-checked."
+                    ),
+                }
+            )
+    claims.extend(risk_specs[:3])
+
+    # --- Section 5: Mitigation Strategies ---
+    claims.append(
+        {
+            "section": "mitigation_strategies",
+            "fact_ids": ["F-QUAD-BEST"],
+            "text": (
+                f"Prioritize storefront signage and street-facing visibility oriented toward the "
+                f"{best_q} quadrant ({best_q_metrics.demand_anchors} anchors)."
+            ),
+        }
+    )
+
+    if rent_is_quoted:
+        claims.append(
+            {
+                "section": "mitigation_strategies",
+                "fact_ids": ["F-RENT-QUOTED", "F-RENT-EST"],
+                "text": (
+                    f"Benchmark fixed lease outlay around your quoted ₹{rent_effective_str}/sq.ft/mo "
+                    f"against the ₹{rent.mid}/sq.ft/mo model estimate by keeping back-of-house area compact."
+                ),
+            }
+        )
+    else:
+        claims.append(
+            {
+                "section": "mitigation_strategies",
+                "fact_ids": ["F-RENT-EST"],
+                "text": (
+                    f"Negotiate lease rates near or below the ₹{rent.mid}/sq.ft/mo model estimate "
+                    f"(range ₹{rent.min}–₹{rent.max}) and replace with an actual quote before signing."
+                ),
+            }
+        )
+
+    if doc_facts:
+        top_doc = doc_facts[0]
+        first_rule = (top_doc.values.get("key_rules") or [top_doc.values.get("title", "")])[0]
+        claims.append(
+            {
+                "section": "mitigation_strategies",
+                "fact_ids": [top_doc.fact_id],
+                "text": f"Complete compliance early per {top_doc.fact_id}: {first_rule}",
+            }
+        )
+    elif nearest_comp and "F-DIST-COMP-1" in fact_map:
+        claims.append(
+            {
+                "section": "mitigation_strategies",
+                "fact_ids": ["F-DIST-COMP-1"],
+                "text": (
+                    f"Differentiate menu mix and daypart pricing from nearest competitor "
+                    f"{nearest_comp.name} ({int(round(nearest_comp.distance_m))}m)."
+                ),
+            }
+        )
+    else:
+        claims.append(
+            {
+                "section": "mitigation_strategies",
+                "fact_ids": ["F-CATCHMENT"] if "F-CATCHMENT" in fact_map else ["F-SCORE-LVI"],
+                "text": f"Pair walk-in conversion with UPI loyalty across {city_label} catchment corridors.",
+            }
+        )
+
+    return claims
+
+
+def _assemble_memo_from_verified_claims(
+    *,
+    site: SiteAnalyzeResponse,
+    verified_claims: List[VerifiedClaim],
+    audit: GroundingAudit,
+    ledger: FactLedger,
+    concepts: List[RecommendedConcept],
+    roadmap: List[RoadmapPhase],
+    source: str,
+    model: str,
+) -> AiMemoResponse:
+    by_section: Dict[str, List[str]] = {sec: [] for sec in MEMO_REQUIRED_SECTIONS}
+    for claim in verified_claims:
+        if claim.section in by_section:
+            by_section[claim.section].append(claim.text)
 
     return AiMemoResponse(
-        executive_verdict=executive_verdict,
-        micro_location_thesis=micro_location_thesis,
-        strengths=strengths[:3],
-        risks=risks[:3],
-        mitigation_strategies=mitigation_strategies[:3],
-        recommended_concepts=recommended_concepts,
-        launch_roadmap_90d=launch_roadmap_90d,
+        executive_verdict=" ".join(by_section["executive_verdict"]).strip(),
+        micro_location_thesis=" ".join(by_section["micro_location_thesis"]).strip(),
+        strengths=by_section["strengths"][:4],
+        risks=by_section["risks"][:4],
+        mitigation_strategies=by_section["mitigation_strategies"][:4],
+        recommended_concepts=concepts[:3],
+        launch_roadmap_90d=roadmap[:3],
+        source=source,  # type: ignore[arg-type]
+        model=model,
+        verified_claims=verified_claims,
+        fact_ledger=ledger,
+        grounding_audit=audit,
+    )
+
+
+def _build_deterministic_memo(
+    site: SiteAnalyzeResponse,
+    *,
+    ledger: Optional[FactLedger] = None,
+    retrieved_facts: Optional[List[GeoFact]] = None,
+) -> AiMemoResponse:
+    active_ledger = ledger or build_fact_ledger(site, query="", top_docs=4)
+    active_facts = retrieved_facts or retrieve_relevant_facts(
+        active_ledger, query="", intent="memo", max_facts=28
+    )
+    fact_map = {fact.fact_id: fact for fact in active_facts}
+    raw_specs = _build_deterministic_memo_claim_specs(site, fact_map)
+    verified_claims, _rejected, audit = verify_claim_batch(raw_specs, fact_map)
+    concepts, roadmap = _default_concepts_and_roadmap(site)
+
+    return _assemble_memo_from_verified_claims(
+        site=site,
+        verified_claims=verified_claims,
+        audit=audit,
+        ledger=active_ledger,
+        concepts=concepts,
+        roadmap=roadmap,
         source="deterministic-analyst",
         model=DETERMINISTIC_MODEL_ID,
+    )
+
+
+def _extract_raw_gemini_memo_claims(
+    data: Dict[str, Any],
+) -> List[Dict[str, Any]]:
+    section_keys = (
+        ("executive_verdict", "executive_verdict_claims"),
+        ("micro_location_thesis", "micro_location_thesis_claims"),
+        ("strengths", "strengths"),
+        ("risks", "risks"),
+        ("mitigation_strategies", "mitigation_strategies"),
+    )
+    raw_claims: List[Dict[str, Any]] = []
+    idx = 0
+
+    for section_name, json_key in section_keys:
+        items = data.get(json_key)
+        # Fallback keys if model used plain names instead of *_claims
+        if items is None and json_key.endswith("_claims"):
+            fallback_val = data.get(section_name)
+            if isinstance(fallback_val, list):
+                items = fallback_val
+            elif isinstance(fallback_val, str) and fallback_val.strip():
+                items = [{"text": fallback_val.strip(), "fact_ids": []}]
+
+        if not isinstance(items, list):
+            continue
+
+        for entry in items[:4]:
+            idx += 1
+            if isinstance(entry, dict):
+                raw_claims.append(
+                    {
+                        "claim_id": f"M-{idx}",
+                        "section": section_name,
+                        "text": str(entry.get("text", "") or "").strip(),
+                        "fact_ids": entry.get("fact_ids") or [],
+                    }
+                )
+            elif isinstance(entry, str) and entry.strip():
+                raw_claims.append(
+                    {
+                        "claim_id": f"M-{idx}",
+                        "section": section_name,
+                        "text": entry.strip(),
+                        "fact_ids": [],
+                    }
+                )
+
+    return raw_claims
+
+
+def _parse_and_verify_gemini_memo(
+    raw_text: str,
+    model_used: str,
+    site: SiteAnalyzeResponse,
+    ledger: FactLedger,
+    retrieved_facts: List[GeoFact],
+) -> Optional[AiMemoResponse]:
+    if not raw_text:
+        return None
+    try:
+        data = json.loads(_clean_json_text(raw_text))
+        if not isinstance(data, dict):
+            return None
+    except ValueError:
+        return None
+
+    raw_claims = _extract_raw_gemini_memo_claims(data)
+    if not raw_claims:
+        return None
+
+    fact_map = {fact.fact_id: fact for fact in retrieved_facts}
+    verified_claims, rejected_claims, audit = verify_claim_batch(raw_claims, fact_map)
+
+    default_concepts, default_roadmap = _default_concepts_and_roadmap(site)
+    try:
+        raw_concepts = data.get("recommended_concepts")
+        concepts = (
+            [RecommendedConcept(**item) for item in raw_concepts[:3]]
+            if isinstance(raw_concepts, list) and raw_concepts
+            else default_concepts
+        )
+    except Exception:
+        concepts = default_concepts
+
+    try:
+        raw_roadmap = data.get("launch_roadmap_90d")
+        roadmap = (
+            [RoadmapPhase(**phase) for phase in raw_roadmap[:3]]
+            if isinstance(raw_roadmap, list) and raw_roadmap
+            else default_roadmap
+        )
+    except Exception:
+        roadmap = default_roadmap
+
+    # Ensure required sections are non-empty by refilling ONLY missing sections
+    # from deterministic ledger-verified claims while preserving rejected_claims audit.
+    present_sections = {claim.section for claim in verified_claims}
+    missing_sections = [s for s in MEMO_REQUIRED_SECTIONS if s not in present_sections]
+    if missing_sections:
+        det_specs = [
+            spec
+            for spec in _build_deterministic_memo_claim_specs(site, fact_map)
+            if spec["section"] in missing_sections
+        ]
+        det_verified, _det_rejected, _det_audit = verify_claim_batch(det_specs, fact_map)
+        for offset, claim in enumerate(det_verified, start=len(verified_claims) + 1):
+            claim.claim_id = f"M-FB-{offset}"
+            verified_claims.append(claim)
+
+    merged_cited: List[str] = []
+    seen_cited = set()
+    for claim in verified_claims:
+        for fid in claim.fact_ids:
+            if fid not in seen_cited:
+                seen_cited.add(fid)
+                merged_cited.append(fid)
+
+    final_audit = GroundingAudit(
+        total_claims_checked=audit.total_claims_checked,
+        verified_claims_count=len(verified_claims),
+        rejected_claims_count=len(rejected_claims),
+        unsupported_claim_rate_pct=audit.unsupported_claim_rate_pct,
+        retrieved_fact_ids=audit.retrieved_fact_ids,
+        cited_fact_ids=merged_cited,
+        rejected_claims=rejected_claims,
+    )
+
+    return _assemble_memo_from_verified_claims(
+        site=site,
+        verified_claims=verified_claims,
+        audit=final_audit,
+        ledger=ledger,
+        concepts=concepts,
+        roadmap=roadmap,
+        source="live-gemini",
+        model=model_used,
     )
 
 
@@ -549,29 +907,37 @@ async def generate_investment_memo(
     site_analysis: SiteAnalyzeResponse,
     client: Optional[httpx.AsyncClient] = None,
 ) -> AiMemoResponse:
-    """Generate a grounded investment-grade site memo via Gemini or deterministic fallback."""
+    """Retrieve facts first, then generate and claim-verify an investment memo."""
+    ledger = build_fact_ledger(site_analysis, query="", top_docs=4)
+    retrieved_facts = retrieve_relevant_facts(
+        ledger, query="", intent="memo", max_facts=28
+    )
+
     api_key = get_gemini_api_key()
     if api_key:
-        context = _build_site_grounding_context(site_analysis)
+        facts_block = _build_facts_prompt_block(retrieved_facts)
         prompt = "\n".join(
             [
                 "You are Locentis, an institutional Indian Commercial Real Estate & Location Intelligence Analyst.",
-                "Produce an investment-grade site memo strictly grounded in the real OpenStreetMap POIs, distances, LVI scores, quadrant gaps, and INR rent figures below.",
-                "Explicitly distinguish Model Estimated Rent vs. User-Quoted Rent, citing the exact ₹/sq.ft/mo figure and whether a landlord quote is above or below the local benchmark.",
-                "Do NOT invent any POI names, distances, or statistics not present in the context.",
+                "Produce a claim-grounded investment memo using ONLY the numbered facts in the Retrieved Fact Ledger below.",
+                "STRICT GROUNDING RULES:",
+                "1. Every statement in executive_verdict_claims, micro_location_thesis_claims, strengths, risks, and mitigation_strategies MUST be an object: {\"text\": \"...\", \"fact_ids\": [\"F-...\"]}.",
+                "2. Cite ONLY fact_ids that appear verbatim in the ledger below.",
+                "3. Do NOT include any number (currency, distance, percentage, count, score) unless that exact number appears inside the cited fact_ids.",
+                "4. Distinguish Model Estimated Rent (F-RENT-EST) vs. User-Quoted Rent (F-RENT-QUOTED) explicitly.",
                 "Return strictly valid JSON matching this schema:",
                 "{",
-                '  "executive_verdict": "2 crisp sentences citing LVI score, grade, top anchor, and INR rent",',
-                '  "micro_location_thesis": "2-3 sentences explaining micro-catchment dynamics with real POI names and distances",',
-                '  "strengths": ["3 concrete bullet points"],',
-                '  "risks": ["2-3 concrete bullet points"],',
-                '  "mitigation_strategies": ["3 actionable mitigation steps"],',
+                '  "executive_verdict_claims": [{"text": "...", "fact_ids": ["F-SCORE-LVI"]}],',
+                '  "micro_location_thesis_claims": [{"text": "...", "fact_ids": ["F-COUNT-ANCHOR"]}],',
+                '  "strengths": [{"text": "...", "fact_ids": ["F-DIST-ANCHOR-1"]}],',
+                '  "risks": [{"text": "...", "fact_ids": ["F-RISK-1"]}],',
+                '  "mitigation_strategies": [{"text": "...", "fact_ids": ["F-QUAD-BEST"]}],',
                 '  "recommended_concepts": [{"title": "...", "target_audience": "...", "positioning_why": "..."}],',
                 '  "launch_roadmap_90d": [{"phase": "Days 1–30: ...", "focus": "...", "actions": ["...", "..."]}]',
                 "}",
-                "Keep recommended_concepts to 3 items and launch_roadmap_90d to 3 phases (Days 1-30, 31-60, 61-90).",
                 "",
-                context,
+                "Retrieved Fact Ledger:",
+                facts_block,
             ]
         )
 
@@ -579,169 +945,534 @@ async def generate_investment_memo(
             api_key=api_key,
             contents=[{"role": "user", "parts": [{"text": prompt}]}],
             response_mime_type="application/json",
-            temperature=0.3,
+            temperature=0.25,
             client=client,
         )
-        parsed = _parse_memo_json(raw_text, used_model)
+        parsed = _parse_and_verify_gemini_memo(
+            raw_text, used_model, site_analysis, ledger, retrieved_facts
+        )
         if parsed is not None:
             return parsed
 
-    return _build_deterministic_memo(site_analysis)
-
-
-def _extract_citations(site: SiteAnalyzeResponse, text: str) -> List[str]:
-    citations: List[str] = []
-    lower_text = text.lower()
-    all_pois = (
-        list(site.pois.competitors[:5])
-        + list(site.pois.demand_anchors[:5])
-        + list(site.pois.complementary[:5])
+    return _build_deterministic_memo(
+        site_analysis, ledger=ledger, retrieved_facts=retrieved_facts
     )
-    for poi in all_pois:
-        if poi.name.lower() in lower_text:
-            citations.append(f"{poi.name} ({int(round(poi.distance_m))}m)")
-        if len(citations) >= 4:
-            break
 
-    if not citations:
-        citations.append(
-            f"LVI {site.scoring.viability_score}/100 (Grade {site.scoring.grade})"
+
+def _best_matching_doc_facts(
+    doc_facts: List[GeoFact],
+    question: str,
+) -> List[GeoFact]:
+    if not doc_facts:
+        return []
+    q_lower = question.lower()
+    corpus = [_tokenize(f"{f.fact_id} {f.statement}") for f in doc_facts]
+    bm25 = compute_bm25_scores(question, corpus)
+
+    ranked: List[Tuple[float, int, GeoFact]] = []
+    for idx, df in enumerate(doc_facts):
+        score = bm25[idx]
+        topic = str(df.values.get("topic", ""))
+        if topic == "rent_norms" and re.search(r"deposit|escalation|cam\b|lease norm|rent norm", q_lower):
+            score += 5.0
+        elif topic == "heritage_restriction" and re.search(r"heritage|facade|walled|pink|signage", q_lower):
+            score += 5.0
+        elif topic == "parking_frontage" and re.search(r"parking|valet|setback|loading", q_lower):
+            score += 5.0
+        elif topic == "licensing" and re.search(r"fssai|fire|noc|lpg|clinic|biomedical|shop|trade|licen", q_lower):
+            score += 5.0
+        elif topic == "delivery_ops" and re.search(r"dark.?store|rider|staging|delivery ops|exhaust|noise", q_lower):
+            score += 5.0
+        elif topic == "zoning" and re.search(r"zoning|mixed.?use|commercial plot|occupancy|coworking", q_lower):
+            score += 4.0
+        ranked.append((round(score, 6), idx, df))
+
+    ranked.sort(key=lambda item: (-item[0], item[1]))
+    return [item[2] for item in ranked]
+
+
+def _check_out_of_scope_trap(
+    site: SiteAnalyzeResponse,
+    question: str,
+) -> Optional[str]:
+    """Detect unsupported external telemetry traps or wrong-city regulatory traps."""
+    q = question.lower()
+    detected_city = detect_city_slug(
+        lat=site.location.lat,
+        lng=site.location.lng,
+        city_name=site.location.city_name,
+    )
+    city_label = (site.location.city_name or "this scanned site").strip()
+
+    wrong_city = None
+    if detected_city != "jaipur" and re.search(
+        r"\b(?:jaipur|pink city|walled city|jda|johari|c-scheme|vaishali nagar|malviya nagar)\b",
+        q,
+    ):
+        wrong_city = "Jaipur"
+    elif detected_city != "lucknow" and re.search(
+        r"\b(?:lucknow|hazratganj|lda|gomti nagar|charbagh|aliganj|indira nagar)\b",
+        q,
+    ):
+        wrong_city = "Lucknow"
+    elif detected_city in ("lucknow", "jaipur") and re.search(
+        r"\b(?:mumbai|bengaluru|bangalore|delhi|bmc|bbmp)\b", q
+    ):
+        wrong_city = "external cities"
+
+    if wrong_city is not None:
+        return (
+            f"Strict city-isolated retrieval means this {city_label} scan has no local rules or metrics "
+            f"for {wrong_city}. Only {city_label}'s LVI ({site.scoring.viability_score}/100, Grade "
+            f"{site.scoring.grade}) and active local policy digests apply."
         )
-        citations.append(
-            f"Recommended Quadrant: {site.scoring.recommended_micro_direction}"
+
+    if re.search(
+        r"cctv|pedestrian camera|camera count|exact daily pedestrian|exact pedestrian count|"
+        r"zomato|swiggy|commission|take rate|property tax|tax rate|gst rate|"
+        r"electricity bill|power bill|monthly.*bill|kwh|"
+        r"brand sales|monthly sales|revenue does|outlet revenue|average order value of [a-z]+",
+        q,
+    ):
+        return (
+            f"Unavailable in spatial ledger: Locentis cannot verify unmapped live CCTV pedestrian counts, "
+            f"aggregator commission percentages, future statutory tax rates, site utility bills, or private brand "
+            f"sales figures for this location. Grounded evidence here is scoped to the site's LVI "
+            f"({site.scoring.viability_score}/100, Grade {site.scoring.grade}) and scanned catchment data."
         )
-    return citations
+
+    return None
+
+
+def _build_deterministic_chat_claims(
+    site: SiteAnalyzeResponse,
+    question: str,
+    fact_map: Dict[str, GeoFact],
+) -> List[Dict[str, Any]]:
+    """Construct verified deterministic chat claims strictly from retrieved_facts."""
+    q = question.lower()
+    scoring = site.scoring
+    sub = scoring.factor_breakdown.sub_scores
+    rent = scoring.estimated_rent_inr_sqft
+    best_q = scoring.recommended_micro_direction
+    best_q_metrics = scoring.quadrants[best_q]
+
+    nearest_comp = site.pois.competitors[0] if site.pois.competitors else None
+    nearest_anchor = site.pois.demand_anchors[0] if site.pois.demand_anchors else None
+
+    # 1. Adversarial / cross-city / out-of-scope check
+    refusal_text = _check_out_of_scope_trap(site, question)
+    if refusal_text is not None:
+        return [
+            {
+                "claim_id": "CHAT-1",
+                "section": "chat",
+                "fact_ids": ["F-SCORE-LVI"],
+                "text": refusal_text,
+            }
+        ]
+
+    claims: List[Dict[str, Any]] = []
+    asks_docs = bool(
+        re.search(
+            r"zoning|heritage|facade|signage|permit|licen|fssai|fire|noc|lpg|parking|valet|"
+            r"setback|byelaw|compliance|rule|dark.?store|rider|staging|deposit|escalation|"
+            r"cam\b|biomedical|clinic|coworking|occupancy|municipal|shops?\s*&",
+            q,
+        )
+    )
+    asks_comp = bool(
+        re.search(r"compet|rival|threat|cannibal|saturation|cluster|agglomeration|peer", q)
+    )
+    asks_rent = bool(
+        re.search(r"\brent\b|lease|quoted|quote|benchmark|sqft|sq\.ft|cost|justif|worth", q)
+    )
+    asks_pop = bool(
+        re.search(r"populat|resident|density|worldpop|people|household", q)
+    )
+    asks_catchment = bool(
+        re.search(r"isochrone|catchment|delivery reach|travel time|area|km²|radius", q)
+    )
+    asks_anchors = bool(
+        re.search(r"anchor|footfall|crowd|metro|station|mall|college|university|hospital|office|demand pull", q)
+    )
+    asks_quadrant = bool(
+        re.search(r"quadrant|direction|compass|corner|frontage|\bne\b|\bnw\b|\bse\b|\bsw\b|north|south|east|west", q)
+    )
+    asks_score = bool(
+        re.search(r"lvi|score|grade|weight|breakdown|sub.?score|risk|flag|summary|overall", q)
+    )
+
+    # 2. Local Policy / Zoning / Licensing Document Claims
+    if asks_docs:
+        doc_facts = [f for f in fact_map.values() if f.category == "zoning_doc"]
+        for df in _best_matching_doc_facts(doc_facts, question)[:2]:
+            rules = df.values.get("key_rules") or []
+            rule_tail = f" Key rules: {' '.join(rules[:2])}" if rules else ""
+            claims.append(
+                {
+                    "section": "chat",
+                    "fact_ids": [df.fact_id],
+                    "text": (
+                        f"Per {df.fact_id} ({df.values.get('title')}): "
+                        f"{df.statement.split(': ', 1)[-1]}"
+                        if ": " in df.statement
+                        else f"Per {df.fact_id}: {df.statement}{rule_tail}"
+                    ),
+                }
+            )
+
+    # 3. Competitors & Cluster Dynamics
+    if asks_comp:
+        comp_facts = [
+            fact_map[fid]
+            for fid in ("F-DIST-COMP-1", "F-DIST-COMP-2", "F-DIST-COMP-3")
+            if fid in fact_map
+        ]
+        comp_ids = [fid for fid in ("F-COUNT-COMP", "F-SCORE-COMP") if fid in fact_map] + [
+            f.fact_id for f in comp_facts
+        ]
+        headroom_tail = (
+            f", yielding a Competitive Headroom sub-score of {sub.competitive_headroom}/100"
+            if "F-SCORE-COMP" in fact_map
+            else ""
+        )
+        if comp_facts and "F-COUNT-COMP" in fact_map:
+            rivals_txt = ", ".join(
+                f"{f.values['name']} ({f.values['distance_m_rounded']}m)" for f in comp_facts
+            )
+            claims.append(
+                {
+                    "section": "chat",
+                    "fact_ids": comp_ids,
+                    "text": (
+                        f"There are {site.counts.competitors} direct competitors inside the catchment, "
+                        f"led by {rivals_txt}{headroom_tail}."
+                    ),
+                }
+            )
+        elif "F-COUNT-COMP" in fact_map:
+            claims.append(
+                {
+                    "section": "chat",
+                    "fact_ids": [fid for fid in ("F-COUNT-COMP", "F-SCORE-COMP") if fid in fact_map],
+                    "text": (
+                        f"{site.counts.competitors} direct competitors were detected{headroom_tail}."
+                    ),
+                }
+            )
+
+        if "F-CLUSTER-STATE" in fact_map:
+            claims.append(
+                {
+                    "section": "chat",
+                    "fact_ids": ["F-CLUSTER-STATE"],
+                    "text": fact_map["F-CLUSTER-STATE"].statement,
+                }
+            )
+
+    # 4. Demand Anchors & Footfall Drivers
+    if asks_anchors:
+        anchor_facts = [
+            fact_map[fid]
+            for fid in ("F-DIST-ANCHOR-1", "F-DIST-ANCHOR-2", "F-DIST-ANCHOR-3")
+            if fid in fact_map
+        ]
+        a_ids = [fid for fid in ("F-COUNT-ANCHOR", "F-SCORE-DEMAND") if fid in fact_map] + [
+            f.fact_id for f in anchor_facts
+        ]
+        demand_clause = (
+            f" generate a Demand Pull of {sub.demand_pull}/100"
+            if "F-SCORE-DEMAND" in fact_map
+            else " sit inside the catchment"
+        )
+        if anchor_facts and a_ids:
+            anchors_txt = ", ".join(
+                f"{f.values['name']} ({f.values['distance_m_rounded']}m)"
+                for f in anchor_facts
+            )
+            claims.append(
+                {
+                    "section": "chat",
+                    "fact_ids": a_ids,
+                    "text": (
+                        f"{site.counts.demand_anchors} demand anchors{demand_clause}, led by {anchors_txt}."
+                    ),
+                }
+            )
+        elif a_ids:
+            claims.append(
+                {
+                    "section": "chat",
+                    "fact_ids": a_ids,
+                    "text": (
+                        f"There are {site.counts.demand_anchors} demand anchors{demand_clause}."
+                    ),
+                }
+            )
+
+    # 5. Rent Benchmark vs. User-Quoted Override
+    if asks_rent:
+        rent_effective = (
+            rent.effective_rent_inr_sqft
+            if rent.effective_rent_inr_sqft is not None
+            else float(rent.mid)
+        )
+        rent_effective_str = _format_rent_number(rent_effective)
+        if rent.source == "user_quoted" and "F-RENT-QUOTED" in fact_map:
+            delta = rent.delta_vs_estimate_pct or 0.0
+            direction = "above" if delta > 0 else ("below" if delta < 0 else "equal to")
+            rent_ids = [fid for fid in ("F-RENT-QUOTED", "F-RENT-EST") if fid in fact_map]
+            claims.append(
+                {
+                    "section": "chat",
+                    "fact_ids": rent_ids,
+                    "text": (
+                        f"Your user-quoted landlord rent is ₹{rent_effective_str}/sq.ft/mo, "
+                        f"{abs(delta):.1f}% {direction} the ₹{rent.mid}/sq.ft/mo model estimate "
+                        f"(range ₹{rent.min}–₹{rent.max}/sq.ft/mo)."
+                    ),
+                }
+            )
+        elif "F-RENT-EST" in fact_map:
+            claims.append(
+                {
+                    "section": "chat",
+                    "fact_ids": ["F-RENT-EST"],
+                    "text": (
+                        f"Model commercial rent estimate is ₹{rent.min}–₹{rent.max}/sq.ft/mo "
+                        f"(midpoint ₹{rent.mid}/sq.ft/mo; model estimate only — enter an actual "
+                        f"landlord quote for final ROI)."
+                    ),
+                }
+            )
+
+    # 6. WorldPop Population & Catchment Geometry
+    if asks_pop and "F-POP-TOTAL" in fact_map:
+        claims.append(
+            {
+                "section": "chat",
+                "fact_ids": ["F-POP-TOTAL"],
+                "text": fact_map["F-POP-TOTAL"].statement,
+            }
+        )
+
+    if (asks_catchment or (asks_pop and "F-CATCHMENT" in fact_map)) and "F-CATCHMENT" in fact_map:
+        claims.append(
+            {
+                "section": "chat",
+                "fact_ids": ["F-CATCHMENT"],
+                "text": fact_map["F-CATCHMENT"].statement,
+            }
+        )
+
+    # 7. Directional Quadrants
+    if asks_quadrant and "F-QUAD-BEST" in fact_map:
+        claims.append(
+            {
+                "section": "chat",
+                "fact_ids": ["F-QUAD-BEST"],
+                "text": fact_map["F-QUAD-BEST"].statement,
+            }
+        )
+        specific_qs = [
+            fact_map[f"F-QUAD-{qk}"]
+            for qk in ("NW", "NE", "SW", "SE")
+            if f"F-QUAD-{qk}" in fact_map and qk != best_q
+        ]
+        if specific_qs:
+            runner = max(
+                specific_qs, key=lambda f: float(f.values.get("net_opportunity_index", 0.0))
+            )
+            claims.append(
+                {
+                    "section": "chat",
+                    "fact_ids": [runner.fact_id],
+                    "text": runner.statement,
+                }
+            )
+
+    # 8. Overall LVI / Sub-Scores / Weights / Default Summary
+    if asks_score or not claims:
+        if "F-SCORE-LVI" in fact_map:
+            lvi_ids = ["F-SCORE-LVI"] + (["F-CATCHMENT"] if "F-CATCHMENT" in fact_map else [])
+            claims.append(
+                {
+                    "section": "chat",
+                    "fact_ids": lvi_ids,
+                    "text": (
+                        f"{fact_map['F-SCORE-LVI'].statement} "
+                        + (fact_map["F-CATCHMENT"].statement if "F-CATCHMENT" in fact_map else "")
+                    ).strip(),
+                }
+            )
+
+        sub_fact_ids = [
+            fid
+            for fid in (
+                "F-SCORE-DEMAND",
+                "F-SCORE-COMP",
+                "F-SCORE-SYNERGY",
+                "F-SCORE-ACCESS",
+            )
+            if fid in fact_map
+        ]
+        if sub_fact_ids and (asks_score or len(claims) < 2):
+            sub_parts = [fact_map[fid].statement for fid in sub_fact_ids[:2]]
+            claims.append(
+                {
+                    "section": "chat",
+                    "fact_ids": sub_fact_ids[:2],
+                    "text": " ".join(sub_parts),
+                }
+            )
+
+        if "F-QUAD-BEST" in fact_map and not asks_quadrant and len(claims) < 3:
+            claims.append(
+                {
+                    "section": "chat",
+                    "fact_ids": ["F-QUAD-BEST"],
+                    "text": (
+                        f"Best directional pocket is {best_q} ({best_q_metrics.net_opportunity_index}/100 "
+                        f"net opportunity; {best_q_metrics.demand_anchors} anchors vs. "
+                        f"{best_q_metrics.competitors} competitors)."
+                    ),
+                }
+            )
+
+        if not asks_rent and len(claims) < 3:
+            if "F-RENT-QUOTED" in fact_map and rent.user_quoted_inr_sqft is not None:
+                claims.append(
+                    {
+                        "section": "chat",
+                        "fact_ids": ["F-RENT-QUOTED"],
+                        "text": fact_map["F-RENT-QUOTED"].statement,
+                    }
+                )
+            elif "F-RENT-EST" in fact_map:
+                claims.append(
+                    {
+                        "section": "chat",
+                        "fact_ids": ["F-RENT-EST"],
+                        "text": fact_map["F-RENT-EST"].statement,
+                    }
+                )
+
+    for idx, item in enumerate(claims, start=1):
+        item["claim_id"] = f"CHAT-{idx}"
+
+    return claims[:4]
 
 
 def _build_deterministic_chat_reply(
     site: SiteAnalyzeResponse,
     question: str,
+    *,
+    ledger: Optional[FactLedger] = None,
+    retrieved_facts: Optional[List[GeoFact]] = None,
+    rejected_override: Optional[List[RejectedClaim]] = None,
+    checked_override: Optional[int] = None,
 ) -> AiChatResponse:
-    q = question.lower()
-    scoring = site.scoring
-    sub = scoring.factor_breakdown.sub_scores
-    rent = scoring.estimated_rent_inr_sqft
-    nearest_comp = site.pois.competitors[0] if site.pois.competitors else None
-    nearest_anchor = site.pois.demand_anchors[0] if site.pois.demand_anchors else None
-    best_q = scoring.recommended_micro_direction
-    best_q_metrics = scoring.quadrants[best_q]
+    active_ledger = ledger or build_fact_ledger(site, query=question, top_docs=4)
+    active_facts = retrieved_facts or retrieve_relevant_facts(
+        active_ledger, query=question, intent="chat", max_facts=14
+    )
+    fact_map = {fact.fact_id: fact for fact in active_facts}
 
-    citations: List[str] = []
+    raw_claims = _build_deterministic_chat_claims(site, question, fact_map)
+    verified_claims, _rejected, audit = verify_claim_batch(raw_claims, fact_map)
 
-    if re.search(r"compet|rival|threat|cannibal|saturation", q):
-        if nearest_comp:
-            top_rivals = ", ".join(
-                f"{p.name} ({int(round(p.distance_m))}m)"
-                for p in site.pois.competitors[:3]
-            )
-            citations.extend(
-                f"{p.name} ({int(round(p.distance_m))}m)"
-                for p in site.pois.competitors[:3]
-            )
-            reply = (
-                f"There are {site.counts.competitors} competitors inside {site.radius_m}m, "
-                f"led by {top_rivals}. Competitive Headroom is {sub.competitive_headroom}/100"
-            )
-            if scoring.factor_breakdown.cannibalization_count > 0:
-                reply += (
-                    f" (including a -{scoring.factor_breakdown.cannibalization_penalty} pt "
-                    f"cannibalization penalty for {scoring.factor_breakdown.cannibalization_count} "
-                    f"rival(s) within 200m)."
-                )
-            else:
-                reply += ", with zero direct rivals inside the 200m hyper-local zone."
-        else:
-            citations.append(f"Competitive Headroom {sub.competitive_headroom}/100")
-            reply = (
-                f"No direct competitors were detected inside {site.radius_m}m, giving this pin "
-                f"a {sub.competitive_headroom}/100 Competitive Headroom score."
-            )
-    elif re.search(r"quadrant|direction|micro|compass|ne|nw|se|sw|strongest", q):
-        citations.append(
-            f"{best_q} Quadrant ({best_q_metrics.net_opportunity_index}/100)"
-        )
-        if nearest_anchor:
-            citations.append(
-                f"{nearest_anchor.name} ({int(round(nearest_anchor.distance_m))}m)"
-            )
-        reply = (
-            f"The {best_q} quadrant ranks strongest with a {best_q_metrics.net_opportunity_index}/100 "
-            f"net opportunity index because it pairs {best_q_metrics.demand_anchors} demand anchors "
-            f"and {best_q_metrics.complementary} complementary venues against only "
-            f"{best_q_metrics.competitors} competitors. Orienting storefront visibility toward {best_q} "
-            f"captures the widest uncontested demand gap."
-        )
-    elif re.search(r"rent|cost|lease|price|justif|footfall|anchor|worth|margin", q):
-        rent_effective = (
-            rent.effective_rent_inr_sqft
-            if rent.effective_rent_inr_sqft is not None
-            else float(rent.mid)
-        )
-        rent_effective_str = _format_rent_number(rent_effective)
-        is_quoted = rent.source == "user_quoted"
-        if is_quoted:
-            delta = rent.delta_vs_estimate_pct or 0.0
-            direction = "above" if delta > 0 else ("below" if delta < 0 else "in line with")
-            citations.append(f"User-Quoted Rent ₹{rent_effective_str}/sq.ft/mo")
-            rent_sentence = (
-                f"Your user-quoted rent is ₹{rent_effective_str}/sq.ft/mo, "
-                f"{abs(delta):.1f}% {direction} the ₹{rent.mid}/sq.ft/mo model benchmark "
-                f"({rent.city_tier})."
-            )
-        else:
-            citations.append(f"Model Rent Estimate ₹{rent.min}–₹{rent.max}/sq.ft/mo")
-            rent_sentence = (
-                f"Rent is a model estimate only at ₹{rent.min}–₹{rent.max}/sq.ft/mo "
-                f"(midpoint ₹{rent.mid}, {rent.city_tier}); enter a landlord quote for accurate ROI."
-            )
-        if nearest_anchor:
-            citations.append(
-                f"{nearest_anchor.name} ({int(round(nearest_anchor.distance_m))}m)"
-            )
-        anchor_note = (
-            f"nearest anchor {nearest_anchor.name} at {int(round(nearest_anchor.distance_m))}m"
-            if nearest_anchor
-            else f"{site.counts.demand_anchors} mapped anchors"
-        )
-        reply = (
-            f"{rent_sentence} With Demand Pull at {sub.demand_pull}/100 driven by {anchor_note} "
-            f"and LVI {scoring.viability_score}/100 (Grade {scoring.grade}), target compact footprints "
-            f"to keep occupancy costs sustainable."
+    if rejected_override:
+        total_checked = max(checked_override or len(rejected_override), len(rejected_override))
+        final_audit = GroundingAudit(
+            total_claims_checked=total_checked,
+            verified_claims_count=len(verified_claims),
+            rejected_claims_count=len(rejected_override),
+            unsupported_claim_rate_pct=round(
+                (len(rejected_override) / float(total_checked)) * 100.0, 1
+            ),
+            retrieved_fact_ids=audit.retrieved_fact_ids,
+            cited_fact_ids=audit.cited_fact_ids,
+            rejected_claims=rejected_override,
         )
     else:
-        citations.append(f"LVI {scoring.viability_score}/100 (Grade {scoring.grade})")
-        if nearest_anchor:
-            citations.append(
-                f"{nearest_anchor.name} ({int(round(nearest_anchor.distance_m))}m)"
-            )
-        if nearest_comp:
-            citations.append(
-                f"{nearest_comp.name} ({int(round(nearest_comp.distance_m))}m)"
-            )
-        rent_effective = (
-            rent.effective_rent_inr_sqft
-            if rent.effective_rent_inr_sqft is not None
-            else float(rent.mid)
-        )
-        rent_effective_str = _format_rent_number(rent_effective)
-        rent_phrase = (
-            f"user-quoted rent ₹{rent_effective_str}/sq.ft/mo"
-            if rent.source == "user_quoted"
-            else f"model estimated rent around ₹{rent.mid}/sq.ft/mo"
-        )
-        reply = (
-            f"This pin scores {scoring.viability_score}/100 (Grade {scoring.grade}) with "
-            f"{site.counts.demand_anchors} demand anchors (Demand Pull {sub.demand_pull}/100), "
-            f"{site.counts.competitors} competitors (Headroom {sub.competitive_headroom}/100), "
-            f"and {rent_phrase}. Prioritize the {best_q} quadrant "
-            f"({best_q_metrics.net_opportunity_index}/100 net opportunity)."
-        )
+        final_audit = audit
 
+    reply = " ".join(claim.text for claim in verified_claims).strip()
     return AiChatResponse(
         reply=reply,
-        citations=citations,
+        citations=final_audit.cited_fact_ids,
         source="deterministic-analyst",
         model=DETERMINISTIC_MODEL_ID,
+        verified_claims=verified_claims,
+        fact_ledger=active_ledger,
+        grounding_audit=final_audit,
+    )
+
+
+def _parse_and_verify_gemini_chat(
+    raw_text: str,
+    model_used: str,
+    site: SiteAnalyzeResponse,
+    question: str,
+    ledger: FactLedger,
+    retrieved_facts: List[GeoFact],
+) -> Optional[AiChatResponse]:
+    if not raw_text:
+        return None
+    try:
+        data = json.loads(_clean_json_text(raw_text))
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("claims"), list):
+        return None
+
+    raw_claims: List[Dict[str, Any]] = []
+    for idx, entry in enumerate(data["claims"][:6], start=1):
+        if isinstance(entry, dict):
+            raw_claims.append(
+                {
+                    "claim_id": f"GC-{idx}",
+                    "section": "chat",
+                    "text": str(entry.get("text", "") or "").strip(),
+                    "fact_ids": entry.get("fact_ids") or [],
+                }
+            )
+        elif isinstance(entry, str) and entry.strip():
+            raw_claims.append(
+                {
+                    "claim_id": f"GC-{idx}",
+                    "section": "chat",
+                    "text": entry.strip(),
+                    "fact_ids": [],
+                }
+            )
+
+    if not raw_claims:
+        return None
+
+    fact_map = {fact.fact_id: fact for fact in retrieved_facts}
+    verified_claims, rejected_claims, audit = verify_claim_batch(raw_claims, fact_map)
+
+    if not verified_claims:
+        return _build_deterministic_chat_reply(
+            site,
+            question,
+            ledger=ledger,
+            retrieved_facts=retrieved_facts,
+            rejected_override=rejected_claims,
+            checked_override=audit.total_claims_checked,
+        )
+
+    reply = " ".join(claim.text for claim in verified_claims).strip()
+    return AiChatResponse(
+        reply=reply,
+        citations=audit.cited_fact_ids,
+        source="live-gemini",
+        model=model_used,
+        verified_claims=verified_claims,
+        fact_ledger=ledger,
+        grounding_audit=audit,
     )
 
 
@@ -751,19 +1482,28 @@ async def chat_with_spatial_analyst(
     history: Optional[List[AiChatMessage]] = None,
     client: Optional[httpx.AsyncClient] = None,
 ) -> AiChatResponse:
-    """Answer an analyst question grounded in scanned OSM POIs and LVI scores."""
+    """Retrieve facts first, then answer user question with claim-level verification."""
     trimmed = question.strip()
-    api_key = get_gemini_api_key()
+    ledger = build_fact_ledger(site_analysis, query=trimmed, top_docs=4)
+    retrieved_facts = retrieve_relevant_facts(
+        ledger, query=trimmed, intent="chat", max_facts=14
+    )
 
+    api_key = get_gemini_api_key()
     if api_key and trimmed:
-        context = _build_site_grounding_context(site_analysis)
+        facts_block = _build_facts_prompt_block(retrieved_facts)
         system_instruction = "\n".join(
             [
                 "You are Locentis Spatial Analyst, an Indian commercial site selection advisor.",
-                "Answer in 2 to 4 crisp, evidence-based sentences citing ONLY the real POI names, distances in meters, quadrant indices, LVI sub-scores, and INR rent figures provided below.",
-                "Always label rent as Model Estimated Rent or User-Quoted Rent and state whether a quote is above or below the model benchmark.",
+                "Respond STRICTLY with JSON: {\"claims\": [{\"text\": \"...\", \"fact_ids\": [\"F-...\"]}]}.",
+                "GROUNDING RULES:",
+                "1. Cite ONLY fact_ids from the Retrieved Fact Ledger below.",
+                "2. Include ONLY numbers (INR rents, distances, counts, percentages, LVI scores) explicitly present in the cited fact_ids.",
+                "3. Always label rent as Model Estimated Rent or User-Quoted Rent.",
+                "4. If the question asks for information absent from the ledger (such as live CCTV pedestrian counts, aggregator commission %, future tax rates, utility bills, brand sales, or rules from another city), return ONE claim citing [\"F-SCORE-LVI\"] clearly stating the metric is unavailable without inventing any number.",
                 "",
-                context,
+                "Retrieved Fact Ledger:",
+                facts_block,
             ]
         )
 
@@ -777,18 +1517,19 @@ async def chat_with_spatial_analyst(
             api_key=api_key,
             contents=contents,
             system_instruction=system_instruction,
-            temperature=0.4,
+            response_mime_type="application/json",
+            temperature=0.25,
             client=client,
         )
-        if reply_text:
-            return AiChatResponse(
-                reply=reply_text,
-                citations=_extract_citations(site_analysis, reply_text),
-                source="live-gemini",
-                model=used_model,
-            )
+        parsed = _parse_and_verify_gemini_chat(
+            reply_text, used_model, site_analysis, trimmed, ledger, retrieved_facts
+        )
+        if parsed is not None:
+            return parsed
 
-    return _build_deterministic_chat_reply(site_analysis, trimmed)
+    return _build_deterministic_chat_reply(
+        site_analysis, trimmed, ledger=ledger, retrieved_facts=retrieved_facts
+    )
 
 
 def compute_metric_winners(sites: List[SavedSiteDetail]) -> MetricWinners:

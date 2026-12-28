@@ -402,6 +402,13 @@ class AiMemoRequest(BaseModel):
     site_analysis: SiteAnalyzeResponse
 
 
+from app.models.geo_semantic_schemas import (  # noqa: E402
+    FactLedger,
+    GroundingAudit,
+    VerifiedClaim,
+)
+
+
 class AiMemoResponse(BaseModel):
     """Structured investment-grade site memo grounded in live POIs and LVI scores."""
 
@@ -414,6 +421,9 @@ class AiMemoResponse(BaseModel):
     launch_roadmap_90d: List[RoadmapPhase]
     source: AiSource
     model: str
+    verified_claims: List[VerifiedClaim] = Field(default_factory=list)
+    fact_ledger: Optional[FactLedger] = None
+    grounding_audit: Optional[GroundingAudit] = None
 
 
 class AiChatMessage(BaseModel):
@@ -438,6 +448,9 @@ class AiChatResponse(BaseModel):
     citations: List[str]
     source: AiSource
     model: str
+    verified_claims: List[VerifiedClaim] = Field(default_factory=list)
+    fact_ledger: Optional[FactLedger] = None
+    grounding_audit: Optional[GroundingAudit] = None
 
 
 class UnitEconomicsRequest(BaseModel):
