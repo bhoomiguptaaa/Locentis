@@ -1,0 +1,342 @@
+[
+  {
+    "doc_id": "DOC-LKO-ZONING-01",
+    "city_slug": "lucknow",
+    "locality": "Hazratganj",
+    "lat": 26.8467,
+    "lng": 80.9462,
+    "radius_m": 1800,
+    "business_categories": ["cafe_fnb", "retail", "tech_coworking", "health_wellness"],
+    "topic": "heritage_restriction",
+    "title": "Hazratganj Heritage Street Facade, Signage & F&B Setback Norms",
+    "summary": "Commercial ground-floor outlets along Mahatma Gandhi Marg / Hazratganj must follow heritage cream-and-terracotta facade uniformity, flush illuminated signage restrictions, and shared pedestrian arcade clearance before municipal trade license approval.",
+    "key_rules": [
+      "Flush storefront signage cannot project beyond arcade pillars or obscure heritage colonnades.",
+      "Ground-floor F&B conversions require municipal NOC confirming dedicated grease-trap drainage and zero encroachment on public walkways.",
+      "Limited street-frontage parking requires valet tie-ups or proximity to multi-level parking near Janpath."
+    ],
+    "authority": "Lucknow Development Authority (LDA) / UP Urban Building Byelaws Digest",
+    "provenance": "pilot_regulatory_digest"
+  },
+  {
+    "doc_id": "DOC-LKO-ZONING-02",
+    "city_slug": "lucknow",
+    "locality": "Gomti Nagar / Vibhuti Khand",
+    "lat": 26.8620,
+    "lng": 81.0080,
+    "radius_m": 2600,
+    "business_categories": ["cafe_fnb", "retail", "tech_coworking", "health_wellness", "cloud_kitchen"],
+    "topic": "zoning",
+    "title": "Gomti Nagar & Vibhuti Khand Commercial Mixed-Use & Late-Night Compliance",
+    "summary": "Planned commercial plots in Vibhuti Khand and Gomti Nagar allow larger floor-plates, IT/ITES coworking offices, and structured hospitality outlets subject to sanctioned commercial FAR, basement parking ratios, and UP Shops & Establishments operating-hour filings.",
+    "key_rules": [
+      "Verify commercial plot allotment vs. unauthorized residential sub-division before signing coworking or full-service F&B leases.",
+      "Late-night hospitality operations beyond 11 PM require local police & municipal sound compliance.",
+      "Multi-tenant commercial towers typically mandate separate CAM agreements and backup DG load limits."
+    ],
+    "authority": "Lucknow Development Authority (LDA) Planned Sector Rules Digest",
+    "provenance": "pilot_regulatory_digest"
+  },
+  {
+    "doc_id": "DOC-LKO-ZONING-03",
+    "city_slug": "lucknow",
+    "locality": "Aliganj & Indira Nagar",
+    "lat": 26.8900,
+    "lng": 80.9550,
+    "radius_m": 2500,
+    "business_categories": ["cafe_fnb", "retail", "health_wellness", "cloud_kitchen"],
+    "topic": "zoning",
+    "title": "Aliganj & Indira Nagar Residential Sector Mixed-Use & Exhaust Rules",
+    "summary": "Residential-dominant blocks across Aliganj and Indira Nagar permit convenience retail and clinics only along notified market streets or 18m+ road widths, while kitchen venting and neighborhood noise controls are strictly enforced.",
+    "key_rules": [
+      "High-heat kitchens inside mixed residential pockets require rooftop chimney ducting terminating above neighboring parapets.",
+      "Clinics and wellness studios require municipal commercial road notification and barrier-free ground access.",
+      "Avoid residential interior lanes for dine-in traffic without approved mixed-use impact fee receipts."
+    ],
+    "authority": "LDA Residential Mixed-Use & Lucknow Municipal Corp Digest",
+    "provenance": "pilot_regulatory_digest"
+  },
+  {
+    "doc_id": "DOC-LKO-ZONING-04",
+    "city_slug": "lucknow",
+    "locality": "Charbagh & Aminabad",
+    "lat": 26.8325,
+    "lng": 80.9220,
+    "radius_m": 2100,
+    "business_categories": ["cafe_fnb", "retail", "quick_commerce", "cloud_kitchen"],
+    "topic": "parking_frontage",
+    "title": "Charbagh & Aminabad Transit Corridor Loading & Two-Wheeler Access Rules",
+    "summary": "Dense rail-terminal and wholesale corridors around Charbagh and Aminabad face peak-hour e-rickshaw congestion and no-loading windows, impacting bulk supply drops and two-wheeler delivery staging.",
+    "key_rules": [
+      "Schedule wholesale raw-material deliveries during off-peak hours (before 9:00 AM or after 9:30 PM).",
+      "Allocate off-street 2-wheeler holding pockets so dispatch riders do not obstruct main transit lanes.",
+      "Compact grab-and-go counters outperform large dine-in formats due to limited four-wheeler parking."
+    ],
+    "authority": "Lucknow Municipal Corporation & Traffic Mobility Advisory Digest",
+    "provenance": "pilot_regulatory_digest"
+  },
+  {
+    "doc_id": "DOC-LKO-ZONING-05",
+    "city_slug": "lucknow",
+    "locality": "Lucknow City-Wide",
+    "lat": null,
+    "lng": null,
+    "radius_m": null,
+    "business_categories": ["cloud_kitchen", "quick_commerce"],
+    "topic": "delivery_ops",
+    "title": "Lucknow Cloud Kitchen & Dark-Store Back-Lane Zoning & Rider Staging",
+    "summary": "Delivery-only kitchens and dark stores in Lucknow achieve lower occupancy costs in secondary commercial lanes near arterial roads provided commercial utility meters, exhaust scrubbers, and off-street rider waiting zones are maintained.",
+    "key_rules": [
+      "Confirm commercial power connection (3-phase load) and landlord NOC for 24x7 chiller/oven operation.",
+      "Maintain an indoor or courtyard rider holding bench to prevent resident complaints in high-density wards.",
+      "Verify service-lane turning radius for daily replenishment mini-vans before signing long lock-ins."
+    ],
+    "authority": "Lucknow Municipal Trade & Commercial Ops Digest",
+    "provenance": "pilot_regulatory_digest"
+  },
+  {
+    "doc_id": "DOC-LKO-RENT-01",
+    "city_slug": "lucknow",
+    "locality": "Lucknow Commercial Market",
+    "lat": null,
+    "lng": null,
+    "radius_m": null,
+    "business_categories": ["all"],
+    "topic": "rent_norms",
+    "title": "Lucknow Tier-2 Commercial Lease Norms (Deposits, Lock-Ins & Escalations)",
+    "summary": "Commercial high-street leases across Lucknow typically carry 3–6 months interest-free refundable security deposits, 5–7% annual (or 15% triennial) rent escalation clauses, and 12–36 month lock-in terms.",
+    "key_rules": [
+      "Negotiate a 30–45 day rent-free fit-out window during interior buildout and municipal licensing.",
+      "Ensure GST invoice eligibility (18% GST applicability over threshold) and separate sub-metered electricity clauses.",
+      "Cap annual escalations at 5–7% and audit super-area vs. carpet-area loading in mall/plaza units."
+    ],
+    "authority": "Lucknow Commercial Leasing Practice Digest",
+    "provenance": "pilot_regulatory_digest"
+  },
+  {
+    "doc_id": "DOC-JPR-HERITAGE-01",
+    "city_slug": "jaipur",
+    "locality": "Pink City / MI Road / Johari Bazar",
+    "lat": 26.9200,
+    "lng": 75.8220,
+    "radius_m": 2200,
+    "business_categories": ["cafe_fnb", "retail", "health_wellness"],
+    "topic": "heritage_restriction",
+    "title": "Jaipur Walled City Pink-Facade, Signage & Heritage Conservation Rules",
+    "summary": "Outlets inside the UNESCO Walled City core and along MI Road heritage stretches must conform to Jaipur Nagar Nigam Heritage pink-terracotta facade color codes, standardized white-on-pink signage boards, and non-intrusive structural alterations.",
+    "key_rules": [
+      "Structural changes to verandas, jharokhas, or heritage arches require explicit Heritage Cell approval.",
+      "External illuminated flex boards are banned inside Walled City bazaars; use approved uniform shopfront lettering.",
+      "Tourist-heavy pedestrian zones restrict midday delivery vehicles; plan morning inventory replenishment."
+    ],
+    "authority": "Jaipur Development Authority (JDA) & Heritage Nagar Nigam Cell Digest",
+    "provenance": "pilot_regulatory_digest"
+  },
+  {
+    "doc_id": "DOC-JPR-ZONING-02",
+    "city_slug": "jaipur",
+    "locality": "C-Scheme",
+    "lat": 26.9060,
+    "lng": 75.7950,
+    "radius_m": 1800,
+    "business_categories": ["cafe_fnb", "retail", "tech_coworking", "health_wellness"],
+    "topic": "parking_frontage",
+    "title": "C-Scheme Mixed Commercial Frontage, Valet & Parking Setback Norms",
+    "summary": "Premium high-street avenues in C-Scheme combine converted bungalows and modern commercial plots where JDA setback preservation, visitor parking availability, and tree-line signage visibility drive municipal clearance.",
+    "key_rules": [
+      "Confirm commercial land-use conversion certificates for bungalow-based flagship cafes and boutiques.",
+      "Maintain front setback clearance without permanent seating platforms encroaching on setback zones.",
+      "Arrange shared valet parking or off-street slots for dine-in formats above 40 covers."
+    ],
+    "authority": "Jaipur Development Authority (JDA) Commercial Building Rules Digest",
+    "provenance": "pilot_regulatory_digest"
+  },
+  {
+    "doc_id": "DOC-JPR-ZONING-03",
+    "city_slug": "jaipur",
+    "locality": "Malviya Nagar & Raja Park",
+    "lat": 26.8670,
+    "lng": 75.8210,
+    "radius_m": 2600,
+    "business_categories": ["cafe_fnb", "retail", "health_wellness", "tech_coworking"],
+    "topic": "zoning",
+    "title": "Malviya Nagar & Raja Park Commercial Pocket & Mall Adjacent Zoning",
+    "summary": "Established consumer hubs in Malviya Nagar and Raja Park balance high-street F&B/wellness clusters with institutional zones near World Trade Park and MNIT corridors, requiring compliant fire exits and trade registration.",
+    "key_rules": [
+      "Upper-floor cafes and fitness studios require dual staircase compliance or municipal Fire NOC for seating/client capacity.",
+      "Ensure dedicated waste-segregation storage aligned with Jaipur Municipal Corporation collection schedules.",
+      "Verify clear signage visibility perpendicular to divided arterial lanes."
+    ],
+    "authority": "JDA & Jaipur Nagar Nigam Greater Commercial Guidelines Digest",
+    "provenance": "pilot_regulatory_digest"
+  },
+  {
+    "doc_id": "DOC-JPR-ZONING-04",
+    "city_slug": "jaipur",
+    "locality": "Vaishali Nagar & Mansarovar",
+    "lat": 26.9080,
+    "lng": 75.7440,
+    "radius_m": 3000,
+    "business_categories": ["cloud_kitchen", "quick_commerce", "retail", "health_wellness"],
+    "topic": "delivery_ops",
+    "title": "Vaishali Nagar & Mansarovar Residential Delivery Hub Operating Rules",
+    "summary": "Dense residential neighborhoods in Vaishali Nagar and Mansarovar offer strong delivery demand for cloud kitchens and 15-minute dark stores when sited on notified sector-market roads with clean rider staging.",
+    "key_rules": [
+      "Site delivery kitchens on notified 18m+ sector roads or district centers rather than pure residential inner plots.",
+      "Install acoustic dampening on commercial exhaust blowers to satisfy neighborhood noise norms.",
+      "Provide sheltered internal waiting space for aggregator delivery partners."
+    ],
+    "authority": "JDA Sector Market & Commercial Zoning Digest",
+    "provenance": "pilot_regulatory_digest"
+  },
+  {
+    "doc_id": "DOC-JPR-ZONING-05",
+    "city_slug": "jaipur",
+    "locality": "Jaipur City-Wide",
+    "lat": null,
+    "lng": null,
+    "radius_m": null,
+    "business_categories": ["cloud_kitchen", "quick_commerce", "cafe_fnb"],
+    "topic": "delivery_ops",
+    "title": "Jaipur Heritage-Buffer Traffic & Two-Wheeler Delivery Dispatch Advisory",
+    "summary": "Dispatch routes crossing Walled City gates and tourist corridors face festival-season traffic diversions and restricted heavy-vehicle timings; delivery catchments perform best when anchored outside walled-gate choke points.",
+    "key_rules": [
+      "Position quick-commerce and cloud-kitchen pins outside narrow walled gates to preserve 15-minute rider SLAs.",
+      "Maintain buffer cold-storage capacity during summer peak temperatures exceeding 44°C."
+    ],
+    "authority": "Jaipur Urban Freight & Last-Mile Delivery Advisory Digest",
+    "provenance": "pilot_regulatory_digest"
+  },
+  {
+    "doc_id": "DOC-JPR-RENT-01",
+    "city_slug": "jaipur",
+    "locality": "Jaipur Commercial Market",
+    "lat": null,
+    "lng": null,
+    "radius_m": null,
+    "business_categories": ["all"],
+    "topic": "rent_norms",
+    "title": "Jaipur Commercial Lease Norms (Deposits, Mall CAM vs. High Street)",
+    "summary": "Commercial leases in Jaipur typically require 3–6 months security deposits, 5–7% annual rent escalations, and explicit separation between base rent and high Common Area Maintenance (CAM) charges in organized malls.",
+    "key_rules": [
+      "Factor ₹18–₹35/sq.ft/mo extra CAM fees when comparing mall units against high-street shops in C-Scheme or Vaishali Nagar.",
+      "Secure landlord cooperation on commercial electricity load enhancement and signage permissions in lease covenants."
+    ],
+    "authority": "Jaipur Commercial Real Estate Practice Digest",
+    "provenance": "pilot_regulatory_digest"
+  },
+  {
+    "doc_id": "DOC-IND-FSSAI-01",
+    "city_slug": "india",
+    "locality": "All India",
+    "lat": null,
+    "lng": null,
+    "radius_m": null,
+    "business_categories": ["cafe_fnb", "cloud_kitchen", "quick_commerce"],
+    "topic": "licensing",
+    "title": "FSSAI Registration vs. State License & Hygiene Compliance for Food Operators",
+    "summary": "Every physical café, cloud kitchen, and food-handling dark store in India must obtain FoSCoS FSSAI clearance prior to opening—Basic Registration up to ₹12 Lakh annual turnover and State License above ₹12 Lakh.",
+    "key_rules": [
+      "Apply for FSSAI State License immediately if projected monthly revenue exceeds ₹1 Lakh (₹12L/year threshold).",
+      "Premises must document potable water testing, pest-control logs, washable non-absorbent flooring, and food-grade prep surfaces.",
+      "Display the 14-digit FSSAI license number prominently at storefront counters and on aggregator menus."
+    ],
+    "authority": "Food Safety and Standards Authority of India (FSSAI / FoSCoS) Digest",
+    "provenance": "pilot_regulatory_digest"
+  },
+  {
+    "doc_id": "DOC-IND-FIRE-01",
+    "city_slug": "india",
+    "locality": "All India",
+    "lat": null,
+    "lng": null,
+    "radius_m": null,
+    "business_categories": ["cafe_fnb", "cloud_kitchen", "tech_coworking", "retail"],
+    "topic": "licensing",
+    "title": "Municipal Fire NOC, Commercial LPG Storage & Ventilation Safety",
+    "summary": "Commercial kitchens, multi-seat cafes, and high-occupancy coworking floors must satisfy state Fire Service norms covering commercial LPG cylinder banks, hood suppression, emergency exits, and ABC/CO2 extinguishers.",
+    "key_rules": [
+      "Never store excess commercial LPG cylinders inside unventilated basement kitchens; use exterior manifold cages.",
+      "High-heat cloud kitchens require baffle-filter exhaust hoods and periodic duct degreasing to prevent grease fires.",
+      "Keep unobstructed 1.2m+ egress aisles and illuminated exit signage across customer and staff floors."
+    ],
+    "authority": "National Building Code (NBC) Fire & Life Safety Digest",
+    "provenance": "pilot_regulatory_digest"
+  },
+  {
+    "doc_id": "DOC-IND-QCOMM-01",
+    "city_slug": "india",
+    "locality": "All India",
+    "lat": null,
+    "lng": null,
+    "radius_m": null,
+    "business_categories": ["quick_commerce", "cloud_kitchen"],
+    "topic": "delivery_ops",
+    "title": "Dark-Store Rider Staging, Noise Mitigation & Cold-Chain Loading Guidelines",
+    "summary": "Quick-commerce dark stores require ground-floor street access for early-morning replenishment crates, cold-storage backup power, and disciplined rider staging so residential neighbors remain undisturbed.",
+    "key_rules": [
+      "Avoid basement units for quick-commerce dispatch; ground-floor shutter loading cuts dispatch turnaround time.",
+      "Budget dedicated indoor parking/waiting zones for 8–15 two-wheelers during 7–10 PM peak slots.",
+      "Ensure chiller compressors and DG sets include acoustic enclosures on residential boundaries."
+    ],
+    "authority": "Indian Quick-Commerce Urban Operations Digest",
+    "provenance": "pilot_regulatory_digest"
+  },
+  {
+    "doc_id": "DOC-IND-HEALTH-01",
+    "city_slug": "india",
+    "locality": "All India",
+    "lat": null,
+    "lng": null,
+    "radius_m": null,
+    "business_categories": ["health_wellness"],
+    "topic": "licensing",
+    "title": "Clinical Establishments, Biomedical Waste & Accessibility Norms",
+    "summary": "Diagnostic centers, clinics, and wellness practices in India must comply with Clinical Establishments registration (state-applicable), authorized CBMWTF biomedical waste tie-ups, and step-free ground or lift patient access.",
+    "key_rules": [
+      "Sign an authorized Common Bio-Medical Waste Treatment Facility (CBMWTF) disposal contract before clinic launch.",
+      "Provide wheelchair-accessible ramps/washrooms or hospital-grade elevator dimensions for diagnostic walk-ins.",
+      "If stocking retail formulations, obtain state Drug Control retail pharmacy licensing and qualified pharmacist oversight."
+    ],
+    "authority": "Clinical Establishments & Biomedical Waste Management Rules Digest",
+    "provenance": "pilot_regulatory_digest"
+  },
+  {
+    "doc_id": "DOC-IND-SHOPACT-01",
+    "city_slug": "india",
+    "locality": "All India",
+    "lat": null,
+    "lng": null,
+    "radius_m": null,
+    "business_categories": ["all"],
+    "topic": "licensing",
+    "title": "State Shops & Establishments Registration, Trade License & Commercial Power",
+    "summary": "All Indian commercial storefronts and offices must register within 30 days of commencement under the State Shops and Establishments Act, obtain local municipal Trade License, and operate on sanctioned commercial electricity tariffs.",
+    "key_rules": [
+      "File State Labour Department Shops & Establishments registration with lease deed and PAN/GST proof.",
+      "Never operate commercial retail, kitchens, or offices on domestic electricity meters to avoid utility penalties.",
+      "Verify clear property-tax receipts and Occupancy Certificate (OC) before paying multi-month security deposits."
+    ],
+    "authority": "State Shops & Establishments Act / Municipal Trade Licensing Digest",
+    "provenance": "pilot_regulatory_digest"
+  },
+  {
+    "doc_id": "DOC-IND-COWORK-01",
+    "city_slug": "india",
+    "locality": "All India",
+    "lat": null,
+    "lng": null,
+    "radius_m": null,
+    "business_categories": ["tech_coworking"],
+    "topic": "zoning",
+    "title": "Coworking Occupancy Certificate, Fire Exit Density & IT Floor-Plate Compliance",
+    "summary": "Tech and coworking centers require valid commercial/IT Occupancy Certificates matching high occupant load density, dual redundant fiber risers, UPS/DG backup rooms, and compliant per-person fresh air ACH ventilation.",
+    "key_rules": [
+      "Audit floor structural load and Occupancy Certificate seating capacity for dense open-desk coworking layouts.",
+      "Require dual-ISP rooftop/shaft fiber routing and dedicated 100% power-backup SLA clauses in building leases.",
+      "Confirm washroom fixture ratios (male/female/accessible) match full-floor occupancy."
+    ],
+    "authority": "NBC Commercial Occupancy & IT Workspace Standards Digest",
+    "provenance": "pilot_regulatory_digest"
+  }
+]
