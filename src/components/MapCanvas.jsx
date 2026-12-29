@@ -1840,57 +1840,62 @@ function LiveMapboxCanvas({
               onClear={() => onSelectHex?.(null)}
             />
           )}
-          <H3ScoreLegend hexGridData={hexGridData} />
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <H3ScoreLegend hexGridData={hexGridData} />
+            <OsmAttributionLink />
+          </div>
         </div>
       ) : (
-        (activeEvidence || cityData?.hotspots?.length > 0) && (
-          <div className="pointer-events-none relative z-10 mt-auto space-y-2.5 p-3.5 sm:p-4">
-            {activeEvidence && (
-              <ActiveEvidenceCallout
-                activeEvidence={activeEvidence}
-                onClear={onClearEvidence}
-              />
-            )}
+        <div className="pointer-events-none relative z-10 mt-auto space-y-2.5 p-3.5 sm:p-4">
+          {activeEvidence && (
+            <ActiveEvidenceCallout
+              activeEvidence={activeEvidence}
+              onClear={onClearEvidence}
+            />
+          )}
 
-            {cityData?.hotspots?.length > 0 && (
-              <div className="pointer-events-auto rounded-xl border border-slate-800/90 bg-slate-950/90 p-2.5 shadow-2xl backdrop-blur-md">
-                <div className="mb-2 flex items-center justify-between gap-2 px-1">
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
-                    <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
-                    {cityData.hotspots.length} Commercial Hotspots
-                  </span>
-                  <span className="text-[11px] text-slate-400">
-                    Click a hotspot to fly &amp; scan
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap gap-1.5 pb-0.5">
-                  {cityData.hotspots.map((hotspot) => {
-                    const isActive = focusedHotspot?.name === hotspot.name
-                    return (
-                      <button
-                        key={hotspot.name}
-                        type="button"
-                        onClick={() => onSelectHotspot?.(hotspot)}
-                        aria-pressed={isActive}
-                        className={`flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-xs transition focus:ring-2 focus:ring-emerald-500/40 focus:outline-none ${
-                          isActive
-                            ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200 ring-1 ring-emerald-500/30'
-                            : 'border-slate-800 bg-slate-900/80 text-slate-300 hover:border-slate-700 hover:bg-slate-800/80 hover:text-slate-100'
-                        }`}
-                      >
-                        <span className="font-medium">{hotspot.name}</span>
-                        <span className="rounded bg-slate-950/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-teal-300">
-                          {hotspot.opportunityScore}
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
+          {cityData?.hotspots?.length > 0 && (
+            <div className="pointer-events-auto rounded-xl border border-slate-800/90 bg-slate-950/90 p-2.5 shadow-2xl backdrop-blur-md">
+              <div className="mb-2 flex items-center justify-between gap-2 px-1">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+                  <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                  {cityData.hotspots.length} Commercial Hotspots
+                </span>
+                <span className="text-[11px] text-slate-400">
+                  Click a hotspot to fly &amp; scan
+                </span>
               </div>
-            )}
+
+              <div className="flex flex-wrap gap-1.5 pb-0.5">
+                {cityData.hotspots.map((hotspot) => {
+                  const isActive = focusedHotspot?.name === hotspot.name
+                  return (
+                    <button
+                      key={hotspot.name}
+                      type="button"
+                      onClick={() => onSelectHotspot?.(hotspot)}
+                      aria-pressed={isActive}
+                      className={`flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-xs transition focus:ring-2 focus:ring-emerald-500/40 focus:outline-none ${
+                        isActive
+                          ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200 ring-1 ring-emerald-500/30'
+                          : 'border-slate-800 bg-slate-900/80 text-slate-300 hover:border-slate-700 hover:bg-slate-800/80 hover:text-slate-100'
+                      }`}
+                    >
+                      <span className="font-medium">{hotspot.name}</span>
+                      <span className="rounded bg-slate-950/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-teal-300">
+                        {hotspot.opportunityScore}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end">
+            <OsmAttributionLink />
           </div>
-        )
+        </div>
       )}
     </section>
   )
@@ -2146,13 +2151,16 @@ function MapPlaceholderFallback({
         )}
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
           <span>Locentis Spatial Engine • FastAPI + OSM</span>
-          <span className="font-mono text-[11px] text-slate-500">
-            {cityData
-              ? serviceMode === 'delivery'
-                ? `DELIVERY: ${cityData.name.toUpperCase()} • ${travelTimeMin} MIN`
-                : `QUERY: ${cityData.name.toUpperCase()} • ${scanRadius}M`
-              : 'NO CITY SELECTED'}
-          </span>
+          <div className="flex items-center gap-2">
+            <OsmAttributionLink />
+            <span className="font-mono text-[11px] text-slate-500">
+              {cityData
+                ? serviceMode === 'delivery'
+                  ? `DELIVERY: ${cityData.name.toUpperCase()} • ${travelTimeMin} MIN`
+                  : `QUERY: ${cityData.name.toUpperCase()} • ${scanRadius}M`
+                : 'NO CITY SELECTED'}
+            </span>
+          </div>
         </div>
       </div>
     </section>
@@ -2305,6 +2313,19 @@ function SpatialControlBar({
         })}
       </div>
     </div>
+  )
+}
+
+function OsmAttributionLink() {
+  return (
+    <a
+      href="https://www.openstreetmap.org/copyright"
+      target="_blank"
+      rel="noopener noreferrer"
+      className="pointer-events-auto inline-flex items-center rounded-md border border-slate-800/90 bg-slate-950/85 px-2 py-0.5 text-[10px] font-medium text-slate-400 shadow-sm backdrop-blur-sm transition hover:border-emerald-500/40 hover:text-emerald-300"
+    >
+      © OpenStreetMap contributors
+    </a>
   )
 }
 

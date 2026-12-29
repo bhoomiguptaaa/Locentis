@@ -86,6 +86,16 @@ Every scanned pin receives a deterministic **0–100 Viability Score**, executiv
 | `GET` | `/api/v1/discovery/hex-grid` | Return GeoJSON `FeatureCollection` of all H3 hexagons for Mapbox choropleth rendering and Top-10 outlines |
 | `POST` | `/api/v1/discovery/shortlist-hex` | Directly shortlist any discovered H3 hexagon into `saved_sites` with zero Overpass or Valhalla calls |
 | `GET` | `/api/v1/discovery/coverage` | Report H3 precomputation readiness and cell counts across pilot cities (`lucknow`, `jaipur`) |
+| `POST` | `/api/v1/auth/register` | Register a new account (PBKDF2-SHA256), initialize a `Default Workspace` project, and issue an HS256 Bearer JWT |
+| `POST` | `/api/v1/auth/login` | Authenticate an existing user by email & password and return a Bearer JWT |
+| `GET` | `/api/v1/auth/me` | Return the authenticated `UserPublic` profile for the active Bearer token |
+| `GET` | `/api/v1/projects` | List all saved expansion projects owned by the authenticated user with scoped `site_count` |
+| `POST` | `/api/v1/projects` | Create a new expansion project workspace (`name`, `city_slug`, `default_category`, `target_monthly_rent_inr`) |
+| `GET` | `/api/v1/projects/{project_id}` | Fetch one project strictly owned by the authenticated user (`404` across tenants) |
+| `PATCH` | `/api/v1/projects/{project_id}` | Update expansion project metadata owned by the authenticated user |
+| `DELETE` | `/api/v1/projects/{project_id}` | Delete an owned project cleanly (unassigning its saved sites inside the owner's account) |
+| `POST` | `/api/v1/reports/site-pdf` | Generate and stream a ReportLab A4 executive PDF brief for a single scanned site (guest & auth) |
+| `POST` | `/api/v1/reports/project-pdf` | Generate and stream a multi-site executive shortlist PDF scoped cleanly by project/tenant |
 
 ---
 
@@ -177,6 +187,19 @@ Locentis eliminates cold-start manual pin-hunting with a deterministic **Discove
 # Precompute resolution-8 H3 grids across Lucknow and Jaipur (all 6 business categories)
 cd backend && .venv/bin/python -m scripts.precompute_h3_grid --city all --resolution 8
 ```
+
+---
+
+## Phase 6: Authentication, Saved Projects, PDF Reports & Landing Page
+
+1. **Stdlib PBKDF2-SHA256 Auth & HS256 JWT (`backend/app/services/auth_service.py`)**:
+   Accounts register/sign in via `/api/v1/auth/*` using `hashlib.pbkdf2_hmac("sha256", ..., 200_000)` + 16-byte salts and standard HS256 JWTs (`JWT_SECRET`, `JWT_EXPIRY_HOURS`).
+2. **Owner-Scoped Saved Projects & Strict Tenant Isolation (`backend/app/db/auth_project_store.py`, `backend/app/db/shortlist_store.py`)**:
+   Every `projects` CRUD route and authenticated `/api/v1/shortlist`, `/api/v1/shortlist/compare`, and `/api/v1/discovery/shortlist-hex` query isolates rows strictly to `user_id` (while unauthenticated visitors operate strictly on `user_id IS NULL` guest rows). Existing local SQLite databases automatically migrate `user_id` and `project_id` columns on startup.
+3. **Server-Side ReportLab Executive PDFs (`backend/app/services/pdf_report_service.py`)**:
+   Generates print-ready A4 briefs (`POST /api/v1/reports/site-pdf` and `/api/v1/reports/project-pdf`) with `Rs.` INR formatting, `[Model Estimate]` vs. `[User Quoted]` lease tags, grounded `[F-...]` / `[DOC-...]` memo citations, and a mandatory OpenStreetMap ODbL footer on every page.
+4. **No-Signup Interactive Landing Page & ODbL Attribution (`src/components/LandingPage.jsx`, `src/components/MapCanvas.jsx`)**:
+   First-time visitors land on quick-launch demo presets (`Lucknow Cloud Kitchen`, `Hazratganj Pin`, `Jaipur C-Scheme`) with zero signup required, alongside persistent `© OpenStreetMap contributors` ODbL links across the landing footer, live map canvas, and PDF reports.
 
 ---
 

@@ -6,6 +6,36 @@
  */
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') || ''
+const AUTH_TOKEN_STORAGE_KEY = 'locentis_auth_token'
+
+export function getAuthToken() {
+  try {
+    return window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+export function setAuthToken(token) {
+  try {
+    if (token) {
+      window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token)
+    } else {
+      window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY)
+    }
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+}
+
+export function clearAuthToken() {
+  setAuthToken('')
+}
+
+export function authHeaders() {
+  const token = getAuthToken()
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
 
 export class SpatialApiError extends Error {
   /**
@@ -46,6 +76,9 @@ function extractFastApiErrorMessage(detail, fallbackMessage) {
 }
 
 function classifyErrorCode(status, message, detail) {
+  if (status === 401) {
+    return 'UNAUTHORIZED'
+  }
   if (status === 429) {
     return 'RATE_LIMITED'
   }
@@ -76,7 +109,10 @@ function parseRetryAfter(response, message) {
 
 async function requestJson(path, { method = 'GET', body, signal } = {}) {
   const url = `${API_BASE}${path}`
-  const headers = body !== undefined ? { 'Content-Type': 'application/json' } : {}
+  const headers = {
+    ...authHeaders(),
+    ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+  }
 
   let response
   try {
@@ -131,6 +167,76 @@ async function requestJson(path, { method = 'GET', body, signal } = {}) {
   }
 
   return data
+}
+
+function parseContentDispositionFilename(headerVal, fallback) {
+  if (!headerVal) return fallback
+  const match = String(headerVal).match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i)
+  if (match && match[1]) {
+    return match[1].trim()
+  }
+  return fallback
+}
+
+async function requestBlobDownload(
+  path,
+  { method = 'POST', body, fallbackFilename = 'locentis_report.pdf', signal } = {},
+) {
+  const url = `${API_BASE}${path}`
+  const headers = {
+    ...authHeaders(),
+    ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+  }
+
+  let response
+  try {
+    response = await fetch(url, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal,
+    })
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error
+    throw new SpatialApiError(
+      'FastAPI spatial backend is offline or unreachable on :8000.',
+      { code: 'BACKEND_OFFLINE', status: 0 },
+    )
+  }
+
+  if (!response.ok) {
+    let data = null
+    try {
+      data = await response.json()
+    } catch {
+      data = null
+    }
+    const message = extractFastApiErrorMessage(
+      data?.detail,
+      `PDF export failed (${response.status}).`,
+    )
+    throw new SpatialApiError(message, {
+      code: classifyErrorCode(response.status, message, data?.detail),
+      status: response.status,
+    })
+  }
+
+  const blob = await response.blob()
+  const filename = parseContentDispositionFilename(
+    response.headers.get('Content-Disposition'),
+    fallbackFilename,
+  )
+
+  const objectUrl = window.URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = objectUrl
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => window.URL.revokeObjectURL(objectUrl), 1000)
+
+  return { filename }
 }
 
 /**
@@ -270,20 +376,34 @@ export function simulateUnitEconomics(payload, { signal } = {}) {
 }
 
 /**
- * Fetches all saved candidate sites ordered newest-first.
+ * Fetches all saved candidate sites scoped to the active tenant and optional project.
  */
-export function fetchShortlist({ signal } = {}) {
-  return requestJson('/api/v1/shortlist', { signal })
+export function fetchShortlist({ projectId = null, signal } = {}) {
+  const qs = projectId
+    ? `?project_id=${encodeURIComponent(projectId)}`
+    : ''
+  return requestJson(`/api/v1/shortlist${qs}`, { signal })
 }
 
 /**
- * Saves a scanned Indian site (and optional unit economics) to SQLite shortlist.
+ * Saves a scanned Indian site (and optional unit economics) to shortlist.
  */
 export function saveSiteToShortlist(
-  { label, notes = '', site_analysis, unit_economics = null },
+  {
+    label,
+    notes = '',
+    project_id = null,
+    projectId = null,
+    site_analysis,
+    unit_economics = null,
+  },
   { signal } = {},
 ) {
+  const resolvedProjectId = project_id || projectId || null
   const body = { label, notes, site_analysis }
+  if (resolvedProjectId) {
+    body.project_id = resolvedProjectId
+  }
   if (unit_economics) {
     body.unit_economics = unit_economics
   }
@@ -303,6 +423,8 @@ export function deleteShortlistSite(siteId, { signal } = {}) {
     signal,
   })
 }
+
+export const deleteShortlistedSite = deleteShortlistSite
 
 /**
  * Compares 2 to 3 shortlisted sites with deterministic winners and AI verdict.
@@ -454,6 +576,7 @@ export function shortlistDiscoveredHex(
     serviceMode = null,
     label = null,
     notes = '',
+    projectId = null,
     areaSqft = null,
     userRentInrSqft = null,
   },
@@ -467,6 +590,7 @@ export function shortlistDiscoveredHex(
   }
   if (serviceMode) body.service_mode = serviceMode
   if (label && label.trim()) body.label = label.trim()
+  if (projectId) body.project_id = projectId
   if (areaSqft != null && Number(areaSqft) >= 100) {
     body.area_sqft = Math.round(Number(areaSqft))
   }
@@ -486,4 +610,134 @@ export function shortlistDiscoveredHex(
  */
 export function fetchDiscoveryCoverage({ signal } = {}) {
   return requestJson('/api/v1/discovery/coverage', { signal })
+}
+
+/**
+ * Registers a new user account and returns Bearer JWT + UserPublic + Default Workspace.
+ */
+export function registerUser({ name, email, password }, { signal } = {}) {
+  return requestJson('/api/v1/auth/register', {
+    method: 'POST',
+    body: { name, email, password },
+    signal,
+  })
+}
+
+/**
+ * Authenticates an existing user and returns Bearer JWT + UserPublic.
+ */
+export function loginUser({ email, password }, { signal } = {}) {
+  return requestJson('/api/v1/auth/login', {
+    method: 'POST',
+    body: { email, password },
+    signal,
+  })
+}
+
+/**
+ * Fetches the currently authenticated user profile from the active JWT.
+ */
+export function fetchCurrentUser({ signal } = {}) {
+  return requestJson('/api/v1/auth/me', { signal })
+}
+
+/**
+ * Lists all saved expansion projects belonging to the authenticated user.
+ */
+export function fetchProjects({ signal } = {}) {
+  return requestJson('/api/v1/projects', { signal })
+}
+
+/**
+ * Creates a new expansion project workspace for the authenticated user.
+ */
+export function createProject(
+  {
+    name,
+    description = '',
+    citySlug = null,
+    defaultCategory = null,
+    targetMonthlyRentInr = null,
+  },
+  { signal } = {},
+) {
+  const body = { name, description }
+  if (citySlug) body.city_slug = citySlug
+  if (defaultCategory) body.default_category = defaultCategory
+  if (targetMonthlyRentInr != null && Number(targetMonthlyRentInr) > 0) {
+    body.target_monthly_rent_inr = Number(targetMonthlyRentInr)
+  }
+  return requestJson('/api/v1/projects', {
+    method: 'POST',
+    body,
+    signal,
+  })
+}
+
+/**
+ * Partially updates an expansion project owned by the authenticated user.
+ */
+export function updateProject(projectId, payload, { signal } = {}) {
+  return requestJson(`/api/v1/projects/${encodeURIComponent(projectId)}`, {
+    method: 'PATCH',
+    body: payload,
+    signal,
+  })
+}
+
+/**
+ * Deletes an expansion project owned by the authenticated user.
+ */
+export function deleteProject(projectId, { signal } = {}) {
+  return requestJson(`/api/v1/projects/${encodeURIComponent(projectId)}`, {
+    method: 'DELETE',
+    signal,
+  })
+}
+
+/**
+ * Downloads a server-generated ReportLab executive PDF brief for a single scanned site.
+ */
+export function downloadSitePdfReport(
+  {
+    siteAnalysis,
+    economics = null,
+    memo = null,
+    label = null,
+    projectName = null,
+  },
+  { signal } = {},
+) {
+  const body = { site_analysis: siteAnalysis }
+  if (economics) body.economics = economics
+  if (memo) body.memo = memo
+  if (label) body.label = label
+  if (projectName) body.project_name = projectName
+
+  return requestBlobDownload('/api/v1/reports/site-pdf', {
+    method: 'POST',
+    body,
+    fallbackFilename: 'locentis_site_brief.pdf',
+    signal,
+  })
+}
+
+/**
+ * Downloads a server-generated executive shortlist PDF for a saved project or tenant shortlist.
+ */
+export function downloadProjectPdfReport(
+  { projectId = null, siteIds = null, title = null } = {},
+  { signal } = {},
+) {
+  const body = {}
+  if (projectId) body.project_id = projectId
+  if (Array.isArray(siteIds) && siteIds.length > 0) body.site_ids = siteIds
+  if (title && title.trim()) body.title = title.trim()
+
+  return requestBlobDownload('/api/v1/reports/project-pdf', {
+    method: 'POST',
+    body,
+    fallbackFilename: 'locentis_project_report.pdf',
+    signal,
+  })
 }

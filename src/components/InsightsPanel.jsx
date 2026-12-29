@@ -4,15 +4,18 @@ import {
   Calculator,
   Check,
   Download,
+  FileDown,
   Footprints,
   Gauge,
   LineChart,
+  Loader2,
   MapPin,
   ShieldAlert,
   Sparkles,
   Target,
   TrendingUp,
 } from 'lucide-react'
+import { downloadSitePdfReport } from '../services/spatialApi.js'
 import { exportCityReport } from '../utils/exportReport.js'
 import AiInsights from './AiInsights.jsx'
 import MarketCharts from './MarketCharts.jsx'
@@ -71,6 +74,8 @@ export default function InsightsPanel({
   isSiteShortlisted = false,
   shortlistError = null,
   onEconomicsSimulated,
+  currentUnitEconomics = null,
+  activeProject = null,
   userRentInrSqft = null,
   onApplyUserRent,
   onResetUserRent,
@@ -79,6 +84,8 @@ export default function InsightsPanel({
 }) {
   const [latestBriefState, setLatestBriefState] = useState(null)
   const [downloadedCityId, setDownloadedCityId] = useState(null)
+  const [isExportingPdf, setIsExportingPdf] = useState(false)
+  const [pdfExportError, setPdfExportError] = useState('')
   const downloadTimerRef = useRef(null)
 
   useEffect(() => {
@@ -89,11 +96,37 @@ export default function InsightsPanel({
     }
   }, [])
 
+  const activeSiteKey = siteAnalysis
+    ? `${siteAnalysis.location.lat}:${siteAnalysis.location.lng}:${siteAnalysis.radius_m}:${siteAnalysis.business_category}`
+    : ''
   const latestBrief =
     cityData && latestBriefState && latestBriefState.cityId === cityData.id
       ? latestBriefState.brief
       : null
+  const latestMemoForSite =
+    activeSiteKey && latestBriefState && latestBriefState.siteKey === activeSiteKey
+      ? latestBriefState.brief
+      : null
   const isDownloaded = Boolean(cityData && downloadedCityId === cityData.id)
+
+  const handleExportPdf = async () => {
+    if (!siteAnalysis || isExportingPdf) return
+    setIsExportingPdf(true)
+    setPdfExportError('')
+    try {
+      await downloadSitePdfReport({
+        siteAnalysis,
+        economics: currentUnitEconomics,
+        memo: latestMemoForSite,
+        label: focusedHotspot?.name || cityData?.name || null,
+        projectName: activeProject?.name || null,
+      })
+    } catch (error) {
+      setPdfExportError(error?.message || 'Unable to generate PDF brief.')
+    } finally {
+      setIsExportingPdf(false)
+    }
+  }
 
   const handleExportReport = () => {
     if (!cityData) return
@@ -207,10 +240,26 @@ export default function InsightsPanel({
                         className="h-3 w-3 text-teal-400"
                         aria-hidden="true"
                       />
-                      <span>Export Report</span>
+                      <span>Export HTML</span>
                     </>
                   )}
                 </button>
+
+                {siteAnalysis && (
+                  <button
+                    type="button"
+                    disabled={isExportingPdf}
+                    onClick={handleExportPdf}
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-emerald-500/45 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:cursor-wait disabled:opacity-60"
+                  >
+                    {isExportingPdf ? (
+                      <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <FileDown className="h-3 w-3 text-emerald-400" aria-hidden="true" />
+                    )}
+                    <span>{isExportingPdf ? 'Generating...' : 'Export PDF'}</span>
+                  </button>
+                )}
               </div>
             </div>
             <p className="mt-2 text-xs leading-relaxed text-slate-400">
@@ -245,6 +294,37 @@ export default function InsightsPanel({
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* Direct map-pin PDF export bar when no city overview card is shown */}
+      {!cityData && siteAnalysis && (
+        <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2">
+          <span className="text-xs font-medium text-slate-300">
+            Scanned Pin ({siteAnalysis.location.lat.toFixed(4)}°, {siteAnalysis.location.lng.toFixed(4)}°)
+          </span>
+          <button
+            type="button"
+            disabled={isExportingPdf}
+            onClick={handleExportPdf}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-emerald-500/45 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:cursor-wait disabled:opacity-60"
+          >
+            {isExportingPdf ? (
+              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+            ) : (
+              <FileDown className="h-3 w-3 text-emerald-400" aria-hidden="true" />
+            )}
+            <span>{isExportingPdf ? 'Generating...' : 'Export PDF'}</span>
+          </button>
+        </div>
+      )}
+
+      {pdfExportError && (
+        <div
+          role="alert"
+          className="mb-3 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-200"
+        >
+          {pdfExportError}
         </div>
       )}
 
@@ -362,6 +442,7 @@ export default function InsightsPanel({
             onBriefLoaded={(brief) =>
               setLatestBriefState({
                 cityId: cityData?.id || 'pin-scan',
+                siteKey: activeSiteKey,
                 brief,
               })
             }

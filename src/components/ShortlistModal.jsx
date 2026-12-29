@@ -5,8 +5,11 @@ import {
   Check,
   Clock,
   Cpu,
+  FileDown,
+  FolderKanban,
   GitCompareArrows,
   Loader2,
+  LogIn,
   MapPin,
   Sparkles,
   Trash2,
@@ -23,7 +26,10 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { compareShortlistedSites } from '../services/spatialApi.js'
+import {
+  compareShortlistedSites,
+  downloadProjectPdfReport,
+} from '../services/spatialApi.js'
 import { CATEGORY_LABELS } from '../constants/categories.js'
 
 const SITE_COLORS = ['#10b981', '#22d3ee', '#f59e0b']
@@ -71,12 +77,17 @@ export default function ShortlistModal({
   shortlistItems,
   onDeleteSite,
   onLoadSite,
+  currentUser = null,
+  activeProject = null,
+  onOpenAuth,
 }) {
   const [selectedIds, setSelectedIds] = useState([])
   const [deletingId, setDeletingId] = useState(null)
   const [isComparing, setIsComparing] = useState(false)
   const [compareError, setCompareError] = useState(null)
   const [comparisonData, setComparisonData] = useState(null)
+  const [isExportingPdf, setIsExportingPdf] = useState(false)
+  const [pdfError, setPdfError] = useState('')
 
   useEffect(() => {
     if (!isOpen) return undefined
@@ -133,6 +144,22 @@ export default function ShortlistModal({
     onClose()
   }
 
+  const handleExportProjectPdf = async () => {
+    if (shortlistItems.length === 0 || isExportingPdf) return
+    setIsExportingPdf(true)
+    setPdfError('')
+    try {
+      await downloadProjectPdfReport({
+        projectId: currentUser && activeProject ? activeProject.id : null,
+        title: activeProject?.name || 'Locentis Site Shortlist',
+      })
+    } catch (error) {
+      setPdfError(error?.message || 'Unable to generate PDF shortlist report.')
+    } finally {
+      setIsExportingPdf(false)
+    }
+  }
+
   return (
     <div
       role="dialog"
@@ -171,7 +198,28 @@ export default function ShortlistModal({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {!comparisonData && (
+              <button
+                type="button"
+                disabled={shortlistItems.length === 0 || isExportingPdf}
+                onClick={handleExportProjectPdf}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950/80 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-teal-500/50 hover:text-teal-200 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {isExportingPdf ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    <span>Exporting PDF...</span>
+                  </>
+                ) : (
+                  <>
+                    <FileDown className="h-3.5 w-3.5 text-teal-400" aria-hidden="true" />
+                    <span>Export PDF Report</span>
+                  </>
+                )}
+              </button>
+            )}
+
             {comparisonData ? (
               <button
                 type="button"
@@ -218,6 +266,46 @@ export default function ShortlistModal({
         </div>
 
         <div className="p-5">
+          {!comparisonData && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-slate-950/75 px-3.5 py-2 text-xs">
+              {currentUser ? (
+                <div className="flex items-center gap-2 text-emerald-200">
+                  <FolderKanban className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                  <span>
+                    Active Project:{' '}
+                    <strong>{activeProject?.name || 'All Saved Sites'}</strong>
+                  </span>
+                </div>
+              ) : (
+                <>
+                  <span className="text-slate-400">
+                    Guest Demo Shortlist — Sign in to organize into saved projects
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose?.()
+                      onOpenAuth?.()
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
+                  >
+                    <LogIn className="h-3 w-3" aria-hidden="true" />
+                    <span>Sign In</span>
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
+          {pdfError && (
+            <div
+              role="alert"
+              className="mb-4 rounded-xl border border-rose-500/35 bg-rose-950/20 p-3 text-xs text-rose-200"
+            >
+              {pdfError}
+            </div>
+          )}
+
           {compareError && (
             <div
               role="alert"

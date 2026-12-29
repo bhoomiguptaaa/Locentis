@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, X } from 'lucide-react'
+import AuthModal from './components/AuthModal.jsx'
 import CityCompareModal from './components/CityCompareModal.jsx'
 import InsightsPanel from './components/InsightsPanel.jsx'
+import LandingPage from './components/LandingPage.jsx'
 import MapCanvas from './components/MapCanvas.jsx'
 import Navbar from './components/Navbar.jsx'
+import ProjectsModal from './components/ProjectsModal.jsx'
 import ShortlistModal from './components/ShortlistModal.jsx'
 import ValidationModal from './components/ValidationModal.jsx'
 import {
@@ -14,10 +17,16 @@ import {
 import { geocodeCity } from './services/mapService.js'
 import {
   analyzeSite,
+  clearAuthToken,
+  createProject,
+  deleteProject,
   deleteShortlistSite,
   fetchCategoryProfiles,
+  fetchCurrentUser,
   fetchDiscoveryHexGrid,
+  fetchProjects,
   fetchShortlist,
+  getAuthToken,
   rescoreSite,
   saveSiteToShortlist,
   searchDiscoveryAreas,
@@ -99,6 +108,20 @@ export default function App() {
   const [shortlistedHexBySiteId, setShortlistedHexBySiteId] = useState({})
   const [discoveryToast, setDiscoveryToast] = useState('')
 
+  // Phase 6: Landing vs. Workspace view + Auth & Saved Projects state
+  const [viewMode, setViewMode] = useState(() => {
+    const hash = typeof window !== 'undefined' ? window.location.hash.toLowerCase() : ''
+    return hash === '#app' || hash === '#demo' ? 'workspace' : 'landing'
+  })
+  const [currentUser, setCurrentUser] = useState(null)
+  const [projects, setProjects] = useState([])
+  const [activeProjectId, setActiveProjectId] = useState(null)
+  const [showAuthModal, setShowAuthModal] = useState(false)
+  const [showProjectsModal, setShowProjectsModal] = useState(false)
+
+  const activeProject =
+    projects.find((proj) => proj.id === activeProjectId) || null
+
   const geocodeRequestIdRef = useRef(0)
   const geocodeAbortRef = useRef(null)
 
@@ -143,28 +166,62 @@ export default function App() {
   }
 
   useEffect(() => {
-    const shortlistController = new AbortController()
-    const profilesController = new AbortController()
+    const initController = new AbortController()
 
-    fetchShortlist({ signal: shortlistController.signal })
-      .then((items) => {
-        if (!shortlistController.signal.aborted && Array.isArray(items)) {
-          setShortlistItems(items)
-        }
-      })
-      .catch(() => {})
-
-    fetchCategoryProfiles({ signal: profilesController.signal })
+    fetchCategoryProfiles({ signal: initController.signal })
       .then((profiles) => {
-        if (!profilesController.signal.aborted && profiles) {
+        if (!initController.signal.aborted && profiles) {
           setCategoryProfiles(profiles)
         }
       })
       .catch(() => {})
 
+    const bootstrapSession = async () => {
+      const token = getAuthToken()
+      if (token) {
+        try {
+          const user = await fetchCurrentUser({ signal: initController.signal })
+          if (initController.signal.aborted) return
+          setCurrentUser(user)
+          setViewMode('workspace')
+
+          const projRes = await fetchProjects({ signal: initController.signal })
+          if (initController.signal.aborted) return
+          const projList = projRes?.projects || []
+          setProjects(projList)
+          const firstProjId = projList[0]?.id || null
+          setActiveProjectId(firstProjId)
+
+          const items = await fetchShortlist({
+            projectId: firstProjId,
+            signal: initController.signal,
+          })
+          if (!initController.signal.aborted && Array.isArray(items)) {
+            setShortlistItems(items)
+          }
+          return
+        } catch (error) {
+          if (error?.name === 'AbortError' || initController.signal.aborted) {
+            return
+          }
+          clearAuthToken()
+        }
+      }
+
+      try {
+        const guestItems = await fetchShortlist({ signal: initController.signal })
+        if (!initController.signal.aborted && Array.isArray(guestItems)) {
+          setShortlistItems(guestItems)
+        }
+      } catch {
+        // Ignore startup errors when backend is offline
+      }
+    }
+
+    bootstrapSession()
+
     return () => {
-      shortlistController.abort()
-      profilesController.abort()
+      initController.abort()
       if (geocodeAbortRef.current) geocodeAbortRef.current.abort()
       if (scanAbortRef.current) scanAbortRef.current.abort()
       if (rescoreAbortRef.current) rescoreAbortRef.current.abort()
@@ -172,6 +229,110 @@ export default function App() {
       if (rescoreTimerRef.current) clearTimeout(rescoreTimerRef.current)
     }
   }, [])
+
+  const refreshProjectsAndShortlist = async (
+    targetProjectId = activeProjectId,
+  ) => {
+    try {
+      const [projRes, items] = await Promise.all([
+        fetchProjects(),
+        fetchShortlist({ projectId: targetProjectId }),
+      ])
+      setProjects(projRes?.projects || [])
+      if (Array.isArray(items)) {
+        setShortlistItems(items)
+      }
+    } catch {
+      // Ignore refresh error
+    }
+  }
+
+  const handleAuthSuccess = async (authResponse) => {
+    setCurrentUser(authResponse.user)
+    setShortlistedHexBySiteId({})
+    setSavedSiteKey('')
+    setViewMode('workspace')
+
+    try {
+      const projRes = await fetchProjects()
+      const projList = projRes?.projects || []
+      setProjects(projList)
+      const defaultProjId = projList[0]?.id || null
+      setActiveProjectId(defaultProjId)
+      const items = await fetchShortlist({ projectId: defaultProjId })
+      setShortlistItems(Array.isArray(items) ? items : [])
+    } catch {
+      setProjects([])
+      setActiveProjectId(null)
+      setShortlistItems([])
+    }
+  }
+
+  const handleLogout = async () => {
+    clearAuthToken()
+    setCurrentUser(null)
+    setProjects([])
+    setActiveProjectId(null)
+    setShortlistedHexBySiteId({})
+    setSavedSiteKey('')
+    setDiscoveryToast('')
+    try {
+      const guestItems = await fetchShortlist()
+      setShortlistItems(Array.isArray(guestItems) ? guestItems : [])
+    } catch {
+      setShortlistItems([])
+    }
+  }
+
+  const handleSelectProject = async (project) => {
+    if (!project?.id) return
+    setActiveProjectId(project.id)
+    setShortlistedHexBySiteId({})
+    try {
+      const items = await fetchShortlist({ projectId: project.id })
+      setShortlistItems(Array.isArray(items) ? items : [])
+    } catch {
+      setShortlistItems([])
+    }
+    if (project.city_slug && (project.city_slug === 'lucknow' || project.city_slug === 'jaipur')) {
+      setDiscoveryCity(project.city_slug)
+    }
+    if (project.default_category) {
+      const defaultArea = String(
+        CATEGORY_ECONOMICS_PRESETS[project.default_category]?.area_sqft ?? 850,
+      )
+      setDiscoveryCategory(project.default_category)
+      setDiscoveryFilters((prev) => ({
+        ...prev,
+        areaSqft: defaultArea,
+        maxMonthlyRentInr:
+          project.target_monthly_rent_inr != null
+            ? String(Math.round(project.target_monthly_rent_inr))
+            : prev.maxMonthlyRentInr,
+      }))
+    }
+  }
+
+  const handleCreateProject = async (payload) => {
+    const created = await createProject(payload)
+    setProjects((prev) => [created, ...prev])
+    setActiveProjectId(created.id)
+    setShortlistedHexBySiteId({})
+    const items = await fetchShortlist({ projectId: created.id })
+    setShortlistItems(Array.isArray(items) ? items : [])
+    return created
+  }
+
+  const handleDeleteProject = async (projectId) => {
+    await deleteProject(projectId)
+    const remaining = projects.filter((p) => p.id !== projectId)
+    setProjects(remaining)
+    const nextProjectId =
+      activeProjectId === projectId ? remaining[0]?.id || null : activeProjectId
+    setActiveProjectId(nextProjectId)
+    const items = await fetchShortlist({ projectId: nextProjectId })
+    setShortlistItems(Array.isArray(items) ? items : [])
+  }
 
   const runDiscovery = async ({
     citySlug = discoveryCity,
@@ -335,6 +496,7 @@ export default function App() {
         citySlug: discoveryCity,
         businessCategory: discoveryCategory,
         serviceMode: discoveryResult?.service_mode || null,
+        projectId: currentUser ? activeProjectId : null,
         areaSqft,
       })
       const nextCount = shortlistItems.some((item) => item.id === saved.id)
@@ -342,6 +504,9 @@ export default function App() {
         : shortlistItems.length + 1
       setShortlistItems((prev) => [saved, ...prev.filter((i) => i.id !== saved.id)])
       setShortlistedHexBySiteId((prev) => ({ ...prev, [saved.id]: area.hex_id }))
+      if (currentUser) {
+        refreshProjectsAndShortlist(activeProjectId)
+      }
       setDiscoveryToast(
         `Shortlisted "${saved.label}" — saved to Shortlist (${nextCount}).`,
       )
@@ -761,11 +926,15 @@ export default function App() {
     try {
       const saved = await saveSiteToShortlist({
         label,
+        project_id: currentUser ? activeProjectId : null,
         site_analysis: siteAnalysis,
         unit_economics: currentUnitEconomics,
       })
       setShortlistItems((prev) => [saved, ...prev.filter((i) => i.id !== saved.id)])
       setSavedSiteKey(buildSiteKey(siteAnalysis))
+      if (currentUser) {
+        refreshProjectsAndShortlist(activeProjectId)
+      }
       return true
     } catch (error) {
       setShortlistError(error)
@@ -784,6 +953,64 @@ export default function App() {
       delete next[siteId]
       return next
     })
+    if (currentUser) {
+      refreshProjectsAndShortlist(activeProjectId)
+    }
+  }
+
+  const handleLaunchDemo = (presetId) => {
+    setViewMode('workspace')
+    setSearchWarning('')
+    setDiscoveryToast('')
+
+    if (presetId === 'lucknow-discovery') {
+      const nextFilters = {
+        maxMonthlyRentInr: '50000',
+        maxSetupCapexInr: '',
+        areaSqft: String(CATEGORY_ECONOMICS_PRESETS.cloud_kitchen.area_sqft),
+        includeOverBudgetFallback: true,
+      }
+      setWorkspaceMode('discover')
+      setDiscoveryCity('lucknow')
+      setDiscoveryCategory('cloud_kitchen')
+      setDiscoveryFilters(nextFilters)
+      setSelectedHexId(null)
+      runDiscovery({
+        citySlug: 'lucknow',
+        businessCategory: 'cloud_kitchen',
+        filters: nextFilters,
+      })
+      return
+    }
+
+    if (presetId === 'jaipur-discovery') {
+      const nextFilters = {
+        maxMonthlyRentInr: '',
+        maxSetupCapexInr: '',
+        areaSqft: String(CATEGORY_ECONOMICS_PRESETS.cafe_fnb.area_sqft),
+        includeOverBudgetFallback: true,
+      }
+      setWorkspaceMode('discover')
+      setDiscoveryCity('jaipur')
+      setDiscoveryCategory('cafe_fnb')
+      setDiscoveryFilters(nextFilters)
+      setSelectedHexId(null)
+      runDiscovery({
+        citySlug: 'jaipur',
+        businessCategory: 'cafe_fnb',
+        filters: nextFilters,
+      })
+      return
+    }
+
+    if (presetId === 'hazratganj-pin') {
+      setWorkspaceMode('pin')
+      setActiveTab('site-score')
+      selectCity('Lucknow')
+      return
+    }
+
+    setWorkspaceMode('pin')
   }
 
   const handleLoadShortlistedSite = (site) => {
@@ -855,6 +1082,26 @@ export default function App() {
     setSiteAnalysisError(null)
   }
 
+  if (viewMode === 'landing') {
+    return (
+      <>
+        <LandingPage
+          currentUser={currentUser}
+          onLaunchDemo={handleLaunchDemo}
+          onOpenAuth={() => setShowAuthModal(true)}
+          onEnterWorkspace={() => setViewMode('workspace')}
+        />
+        {showAuthModal && (
+          <AuthModal
+            isOpen={showAuthModal}
+            onClose={() => setShowAuthModal(false)}
+            onAuthSuccess={handleAuthSuccess}
+          />
+        )}
+      </>
+    )
+  }
+
   return (
     <div className="flex min-h-screen flex-col bg-slate-950 text-slate-100">
       <Navbar
@@ -873,6 +1120,12 @@ export default function App() {
         workspaceMode={workspaceMode}
         onWorkspaceModeChange={handleWorkspaceModeChange}
         discoveryCity={discoveryCity}
+        onGoHome={() => setViewMode('landing')}
+        currentUser={currentUser}
+        activeProject={activeProject}
+        onOpenAuth={() => setShowAuthModal(true)}
+        onOpenProjects={() => setShowProjectsModal(true)}
+        onLogout={handleLogout}
       />
 
       <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-5 sm:px-6">
@@ -986,6 +1239,8 @@ export default function App() {
             onEconomicsSimulated={(data) =>
               setLatestEconomicsState({ siteKey: currentSiteKey, data })
             }
+            currentUnitEconomics={currentUnitEconomics}
+            activeProject={activeProject}
             userRentInrSqft={userRentInrSqft}
             onApplyUserRent={applyUserRentNow}
             onResetUserRent={() => applyUserRentNow(null)}
@@ -1030,6 +1285,9 @@ export default function App() {
           shortlistItems={shortlistItems}
           onDeleteSite={handleDeleteShortlistSite}
           onLoadSite={handleLoadShortlistedSite}
+          currentUser={currentUser}
+          activeProject={activeProject}
+          onOpenAuth={() => setShowAuthModal(true)}
         />
       )}
 
@@ -1037,6 +1295,26 @@ export default function App() {
         <ValidationModal
           isOpen={isValidationOpen}
           onClose={() => setIsValidationOpen(false)}
+        />
+      )}
+
+      {showAuthModal && (
+        <AuthModal
+          isOpen={showAuthModal}
+          onClose={() => setShowAuthModal(false)}
+          onAuthSuccess={handleAuthSuccess}
+        />
+      )}
+
+      {showProjectsModal && currentUser && (
+        <ProjectsModal
+          isOpen={showProjectsModal}
+          onClose={() => setShowProjectsModal(false)}
+          projects={projects}
+          activeProjectId={activeProjectId}
+          onSelectProject={handleSelectProject}
+          onCreateProject={handleCreateProject}
+          onDeleteProject={handleDeleteProject}
         />
       )}
     </div>
