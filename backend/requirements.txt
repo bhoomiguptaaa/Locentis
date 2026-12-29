@@ -6,4 +6,5 @@ python-dotenv
 psycopg[binary]
 psycopg-pool
 osmium
+h3>=4.1.0,<5.0.0
 pytest

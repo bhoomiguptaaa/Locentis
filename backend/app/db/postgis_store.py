@@ -10,6 +10,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
+from app.models.discovery_schemas import HexScoreRecord
 from app.models.schemas import (
     SavedSiteDetail,
     SavedSiteSummary,
@@ -187,6 +188,43 @@ def init_postgis_schema(pool: Optional[ConnectionPool] = None) -> None:
         """,
         "CREATE INDEX IF NOT EXISTS idx_worldpop_cells_geom ON worldpop_cells USING GIST (geom);",
         "CREATE INDEX IF NOT EXISTS idx_worldpop_cells_city_slug ON worldpop_cells (city_slug);",
+        """
+        CREATE TABLE IF NOT EXISTS h3_hex_scores (
+            hex_id TEXT NOT NULL,
+            city_slug TEXT NOT NULL,
+            business_category TEXT NOT NULL,
+            service_mode TEXT NOT NULL,
+            resolution INTEGER NOT NULL DEFAULT 8,
+            center_lat DOUBLE PRECISION NOT NULL,
+            center_lng DOUBLE PRECISION NOT NULL,
+            boundary_geojson JSONB NOT NULL,
+            locality_label TEXT NOT NULL,
+            viability_score DOUBLE PRECISION NOT NULL,
+            grade TEXT NOT NULL,
+            confidence TEXT NOT NULL,
+            sub_scores_json JSONB NOT NULL,
+            estimated_rent_low DOUBLE PRECISION NOT NULL,
+            estimated_rent_mid DOUBLE PRECISION NOT NULL,
+            estimated_rent_high DOUBLE PRECISION NOT NULL,
+            default_area_sqft INTEGER NOT NULL,
+            estimated_monthly_rent_inr DOUBLE PRECISION NOT NULL,
+            estimated_setup_capex_inr DOUBLE PRECISION NOT NULL,
+            competitor_count INTEGER NOT NULL,
+            anchor_count INTEGER NOT NULL,
+            complementary_count INTEGER NOT NULL,
+            population_density_per_sqkm INTEGER NOT NULL,
+            estimated_population INTEGER NOT NULL,
+            cluster_state TEXT NOT NULL,
+            agglomeration_bonus DOUBLE PRECISION NOT NULL,
+            reasons_json JSONB NOT NULL,
+            risks_json JSONB NOT NULL,
+            geom GEOGRAPHY(Point, 4326) NOT NULL,
+            computed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (hex_id, business_category, service_mode)
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_h3_hex_scores_city_cat ON h3_hex_scores (city_slug, business_category, service_mode);",
+        "CREATE INDEX IF NOT EXISTS idx_h3_hex_scores_geom ON h3_hex_scores USING GIST (geom);",
     )
 
     with target_pool.connection() as conn:
@@ -916,3 +954,319 @@ def pg_delete_saved_site(site_id: str) -> bool:
             deleted = (cur.rowcount or 0) > 0
         conn.commit()
     return deleted
+
+
+def fetch_city_osm_pois(city_slug: str) -> List[Dict[str, Any]]:
+    """Fetch all ingested OSM POIs for a city_slug from PostgreSQL for grid scoring."""
+    slug = city_slug.strip().lower()
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    osm_id, name, osm_type,
+                    amenity, shop, office, railway, public_transport,
+                    highway, leisure, landuse, tags_json,
+                    city_slug, lat, lng
+                FROM osm_pois
+                WHERE city_slug = %s;
+                """,
+                (slug,),
+            )
+            return list(cur.fetchall())
+
+
+def fetch_city_worldpop_cells(city_slug: str) -> List[Dict[str, Any]]:
+    """Fetch all ingested WorldPop cells for a city_slug from PostgreSQL."""
+    slug = city_slug.strip().lower()
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    cell_id, city_slug, lat, lng,
+                    population, cell_area_sqkm, dataset_year, source
+                FROM worldpop_cells
+                WHERE city_slug = %s;
+                """,
+                (slug,),
+            )
+            return list(cur.fetchall())
+
+
+def _pg_row_to_hex_record(row: Dict[str, Any]) -> HexScoreRecord:
+    return HexScoreRecord(
+        hex_id=str(row["hex_id"]),
+        city_slug=str(row["city_slug"]),
+        business_category=row["business_category"],
+        service_mode=row["service_mode"],
+        resolution=int(row["resolution"]),
+        center_lat=float(row["center_lat"]),
+        center_lng=float(row["center_lng"]),
+        boundary_geojson=_parse_json_field(row["boundary_geojson"]),
+        locality_label=str(row["locality_label"]),
+        viability_score=float(row["viability_score"]),
+        grade=str(row["grade"]),
+        confidence=str(row["confidence"]),
+        sub_scores=_parse_json_field(row["sub_scores_json"]),
+        estimated_rent_low=float(row["estimated_rent_low"]),
+        estimated_rent_mid=float(row["estimated_rent_mid"]),
+        estimated_rent_high=float(row["estimated_rent_high"]),
+        default_area_sqft=int(row["default_area_sqft"]),
+        estimated_monthly_rent_inr=float(row["estimated_monthly_rent_inr"]),
+        estimated_setup_capex_inr=float(row["estimated_setup_capex_inr"]),
+        competitor_count=int(row["competitor_count"]),
+        anchor_count=int(row["anchor_count"]),
+        complementary_count=int(row["complementary_count"]),
+        population_density_per_sqkm=int(row["population_density_per_sqkm"]),
+        estimated_population=int(row["estimated_population"]),
+        cluster_state=str(row["cluster_state"]),
+        agglomeration_bonus=float(row["agglomeration_bonus"]),
+        reasons=list(_parse_json_field(row["reasons_json"]) or []),
+        risks=list(_parse_json_field(row["risks_json"]) or []),
+        computed_at=_format_iso_timestamp(row["computed_at"]),
+    )
+
+
+def pg_upsert_hex_scores(records: Sequence[HexScoreRecord]) -> int:
+    """Batch upsert precomputed H3 hex scores into PostgreSQL/PostGIS."""
+    if not records:
+        return 0
+
+    rows: List[Tuple[Any, ...]] = []
+    for rec in records:
+        computed_dt = datetime.fromisoformat(rec.computed_at.replace("Z", "+00:00"))
+        rows.append(
+            (
+                rec.hex_id,
+                rec.city_slug.strip().lower(),
+                rec.business_category,
+                rec.service_mode,
+                int(rec.resolution),
+                float(rec.center_lat),
+                float(rec.center_lng),
+                Jsonb(rec.boundary_geojson),
+                rec.locality_label,
+                float(rec.viability_score),
+                rec.grade,
+                rec.confidence,
+                Jsonb(rec.sub_scores),
+                float(rec.estimated_rent_low),
+                float(rec.estimated_rent_mid),
+                float(rec.estimated_rent_high),
+                int(rec.default_area_sqft),
+                float(rec.estimated_monthly_rent_inr),
+                float(rec.estimated_setup_capex_inr),
+                int(rec.competitor_count),
+                int(rec.anchor_count),
+                int(rec.complementary_count),
+                int(rec.population_density_per_sqkm),
+                int(rec.estimated_population),
+                rec.cluster_state,
+                float(rec.agglomeration_bonus),
+                Jsonb(rec.reasons),
+                Jsonb(rec.risks),
+                float(rec.center_lng),
+                float(rec.center_lat),
+                computed_dt,
+            )
+        )
+
+    sql = """
+        INSERT INTO h3_hex_scores (
+            hex_id, city_slug, business_category, service_mode, resolution,
+            center_lat, center_lng, boundary_geojson, locality_label,
+            viability_score, grade, confidence, sub_scores_json,
+            estimated_rent_low, estimated_rent_mid, estimated_rent_high,
+            default_area_sqft, estimated_monthly_rent_inr, estimated_setup_capex_inr,
+            competitor_count, anchor_count, complementary_count,
+            population_density_per_sqkm, estimated_population,
+            cluster_state, agglomeration_bonus, reasons_json, risks_json,
+            geom, computed_at
+        )
+        VALUES (
+            %s, %s, %s, %s, %s,
+            %s, %s, %s, %s,
+            %s, %s, %s, %s,
+            %s, %s, %s,
+            %s, %s, %s,
+            %s, %s, %s,
+            %s, %s,
+            %s, %s, %s, %s,
+            ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography,
+            %s
+        )
+        ON CONFLICT (hex_id, business_category, service_mode) DO UPDATE SET
+            city_slug = EXCLUDED.city_slug,
+            resolution = EXCLUDED.resolution,
+            center_lat = EXCLUDED.center_lat,
+            center_lng = EXCLUDED.center_lng,
+            boundary_geojson = EXCLUDED.boundary_geojson,
+            locality_label = EXCLUDED.locality_label,
+            viability_score = EXCLUDED.viability_score,
+            grade = EXCLUDED.grade,
+            confidence = EXCLUDED.confidence,
+            sub_scores_json = EXCLUDED.sub_scores_json,
+            estimated_rent_low = EXCLUDED.estimated_rent_low,
+            estimated_rent_mid = EXCLUDED.estimated_rent_mid,
+            estimated_rent_high = EXCLUDED.estimated_rent_high,
+            default_area_sqft = EXCLUDED.default_area_sqft,
+            estimated_monthly_rent_inr = EXCLUDED.estimated_monthly_rent_inr,
+            estimated_setup_capex_inr = EXCLUDED.estimated_setup_capex_inr,
+            competitor_count = EXCLUDED.competitor_count,
+            anchor_count = EXCLUDED.anchor_count,
+            complementary_count = EXCLUDED.complementary_count,
+            population_density_per_sqkm = EXCLUDED.population_density_per_sqkm,
+            estimated_population = EXCLUDED.estimated_population,
+            cluster_state = EXCLUDED.cluster_state,
+            agglomeration_bonus = EXCLUDED.agglomeration_bonus,
+            reasons_json = EXCLUDED.reasons_json,
+            risks_json = EXCLUDED.risks_json,
+            geom = EXCLUDED.geom,
+            computed_at = EXCLUDED.computed_at;
+    """
+
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.executemany(sql, rows)
+        conn.commit()
+    return len(rows)
+
+
+def pg_query_hex_scores(
+    city_slug: str,
+    business_category: str,
+    service_mode: Optional[str] = None,
+) -> List[HexScoreRecord]:
+    """Query precomputed H3 hex scores from PostgreSQL ordered by viability descending."""
+    slug = city_slug.strip().lower()
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            if service_mode is not None:
+                cur.execute(
+                    """
+                    SELECT
+                        hex_id, city_slug, business_category, service_mode, resolution,
+                        center_lat, center_lng, boundary_geojson, locality_label,
+                        viability_score, grade, confidence, sub_scores_json,
+                        estimated_rent_low, estimated_rent_mid, estimated_rent_high,
+                        default_area_sqft, estimated_monthly_rent_inr, estimated_setup_capex_inr,
+                        competitor_count, anchor_count, complementary_count,
+                        population_density_per_sqkm, estimated_population,
+                        cluster_state, agglomeration_bonus, reasons_json, risks_json,
+                        computed_at
+                    FROM h3_hex_scores
+                    WHERE city_slug = %s
+                      AND business_category = %s
+                      AND service_mode = %s
+                    ORDER BY viability_score DESC, hex_id ASC;
+                    """,
+                    (slug, business_category, service_mode),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT
+                        hex_id, city_slug, business_category, service_mode, resolution,
+                        center_lat, center_lng, boundary_geojson, locality_label,
+                        viability_score, grade, confidence, sub_scores_json,
+                        estimated_rent_low, estimated_rent_mid, estimated_rent_high,
+                        default_area_sqft, estimated_monthly_rent_inr, estimated_setup_capex_inr,
+                        competitor_count, anchor_count, complementary_count,
+                        population_density_per_sqkm, estimated_population,
+                        cluster_state, agglomeration_bonus, reasons_json, risks_json,
+                        computed_at
+                    FROM h3_hex_scores
+                    WHERE city_slug = %s
+                      AND business_category = %s
+                    ORDER BY viability_score DESC, hex_id ASC;
+                    """,
+                    (slug, business_category),
+                )
+            rows = cur.fetchall()
+    return [_pg_row_to_hex_record(row) for row in rows]
+
+
+def pg_get_hex_score_by_id(
+    hex_id: str,
+    business_category: str,
+    service_mode: Optional[str] = None,
+) -> Optional[HexScoreRecord]:
+    """Fetch a single precomputed H3 hex score row from PostgreSQL."""
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            if service_mode is not None:
+                cur.execute(
+                    """
+                    SELECT
+                        hex_id, city_slug, business_category, service_mode, resolution,
+                        center_lat, center_lng, boundary_geojson, locality_label,
+                        viability_score, grade, confidence, sub_scores_json,
+                        estimated_rent_low, estimated_rent_mid, estimated_rent_high,
+                        default_area_sqft, estimated_monthly_rent_inr, estimated_setup_capex_inr,
+                        competitor_count, anchor_count, complementary_count,
+                        population_density_per_sqkm, estimated_population,
+                        cluster_state, agglomeration_bonus, reasons_json, risks_json,
+                        computed_at
+                    FROM h3_hex_scores
+                    WHERE hex_id = %s
+                      AND business_category = %s
+                      AND service_mode = %s
+                    LIMIT 1;
+                    """,
+                    (hex_id, business_category, service_mode),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT
+                        hex_id, city_slug, business_category, service_mode, resolution,
+                        center_lat, center_lng, boundary_geojson, locality_label,
+                        viability_score, grade, confidence, sub_scores_json,
+                        estimated_rent_low, estimated_rent_mid, estimated_rent_high,
+                        default_area_sqft, estimated_monthly_rent_inr, estimated_setup_capex_inr,
+                        competitor_count, anchor_count, complementary_count,
+                        population_density_per_sqkm, estimated_population,
+                        cluster_state, agglomeration_bonus, reasons_json, risks_json,
+                        computed_at
+                    FROM h3_hex_scores
+                    WHERE hex_id = %s
+                      AND business_category = %s
+                    ORDER BY viability_score DESC, service_mode ASC
+                    LIMIT 1;
+                    """,
+                    (hex_id, business_category),
+                )
+            row = cur.fetchone()
+    return _pg_row_to_hex_record(row) if row is not None else None
+
+
+def pg_get_h3_coverage_stats() -> Dict[str, Dict[str, int]]:
+    """Return {city_slug: {hex_count, total_rows}} across PostgreSQL h3_hex_scores."""
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    city_slug,
+                    COUNT(DISTINCT hex_id) AS hex_count,
+                    COUNT(*) AS total_rows
+                FROM h3_hex_scores
+                GROUP BY city_slug
+                ORDER BY city_slug ASC;
+                """
+            )
+            rows = cur.fetchall()
+    return {
+        str(row["city_slug"]): {
+            "hex_count": int(row["hex_count"]),
+            "total_rows": int(row["total_rows"]),
+        }
+        for row in rows
+    }
