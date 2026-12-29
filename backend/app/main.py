@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.db.auth_project_store import init_auth_project_tables
 from app.db.h3_store import init_h3_table
 from app.db.postgis_store import (
     close_postgis_pool,
@@ -16,9 +17,12 @@ from app.db.postgis_store import (
 from app.db.shortlist_store import init_shortlist_table
 from app.db.spatial_cache import init_db
 from app.routers.ai import router as ai_router
+from app.routers.auth import router as auth_router
 from app.routers.discovery import router as discovery_router
 from app.routers.economics import router as economics_router
 from app.routers.geo_semantic import router as geo_semantic_router
+from app.routers.projects import router as projects_router
+from app.routers.reports import router as reports_router
 from app.routers.shortlist import router as shortlist_router
 from app.routers.spatial import router as spatial_router
 from app.routers.validation import router as validation_router
@@ -36,6 +40,7 @@ async def lifespan(_app: FastAPI):
         init_db()
         init_shortlist_table()
         init_h3_table()
+        init_auth_project_tables()
     try:
         yield
     finally:
@@ -71,3 +76,6 @@ app.include_router(shortlist_router)
 app.include_router(validation_router)
 app.include_router(geo_semantic_router)
 app.include_router(discovery_router)
+app.include_router(auth_router)
+app.include_router(projects_router)
+app.include_router(reports_router)
