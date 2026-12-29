@@ -367,3 +367,123 @@ export function getValidationTemplateUrl() {
 export function fetchGeoEvalReport({ signal } = {}) {
   return requestJson('/api/v1/geo/eval-report', { signal })
 }
+
+/**
+ * Searches and ranks Top-K H3 micro-markets under city, category, and INR budget caps.
+ */
+export function searchDiscoveryAreas(
+  {
+    citySlug,
+    businessCategory,
+    serviceMode = null,
+    maxMonthlyRentInr = null,
+    maxSetupCapexInr = null,
+    areaSqft = null,
+    minViabilityScore = null,
+    topK = 10,
+    includeOverBudgetFallback = true,
+  },
+  { signal } = {},
+) {
+  const body = {
+    city_slug: citySlug,
+    business_category: businessCategory,
+    top_k: topK,
+    include_over_budget_fallback: Boolean(includeOverBudgetFallback),
+  }
+  if (serviceMode) body.service_mode = serviceMode
+  if (maxMonthlyRentInr != null && Number(maxMonthlyRentInr) > 0) {
+    body.max_monthly_rent_inr = Number(maxMonthlyRentInr)
+  }
+  if (maxSetupCapexInr != null && Number(maxSetupCapexInr) > 0) {
+    body.max_setup_capex_inr = Number(maxSetupCapexInr)
+  }
+  if (areaSqft != null && Number(areaSqft) >= 100) {
+    body.area_sqft = Math.round(Number(areaSqft))
+  }
+  if (minViabilityScore != null && Number(minViabilityScore) >= 0) {
+    body.min_viability_score = Number(minViabilityScore)
+  }
+
+  return requestJson('/api/v1/discovery/search', {
+    method: 'POST',
+    body,
+    signal,
+  })
+}
+
+/**
+ * Fetches the full GeoJSON FeatureCollection of precomputed H3 hexagons for Mapbox choropleth rendering.
+ */
+export function fetchDiscoveryHexGrid(
+  {
+    citySlug,
+    businessCategory,
+    serviceMode = null,
+    maxMonthlyRentInr = null,
+    maxSetupCapexInr = null,
+    areaSqft = null,
+  },
+  { signal } = {},
+) {
+  const params = new URLSearchParams({
+    city_slug: citySlug,
+    business_category: businessCategory,
+  })
+  if (serviceMode) params.set('service_mode', serviceMode)
+  if (maxMonthlyRentInr != null && Number(maxMonthlyRentInr) > 0) {
+    params.set('max_monthly_rent_inr', String(Number(maxMonthlyRentInr)))
+  }
+  if (maxSetupCapexInr != null && Number(maxSetupCapexInr) > 0) {
+    params.set('max_setup_capex_inr', String(Number(maxSetupCapexInr)))
+  }
+  if (areaSqft != null && Number(areaSqft) >= 100) {
+    params.set('area_sqft', String(Math.round(Number(areaSqft))))
+  }
+  return requestJson(`/api/v1/discovery/hex-grid?${params.toString()}`, { signal })
+}
+
+/**
+ * Directly shortlists a discovered H3 hex with zero map pin drops or Overpass calls.
+ */
+export function shortlistDiscoveredHex(
+  {
+    hexId,
+    citySlug,
+    businessCategory,
+    serviceMode = null,
+    label = null,
+    notes = '',
+    areaSqft = null,
+    userRentInrSqft = null,
+  },
+  { signal } = {},
+) {
+  const body = {
+    hex_id: hexId,
+    city_slug: citySlug,
+    business_category: businessCategory,
+    notes: notes || '',
+  }
+  if (serviceMode) body.service_mode = serviceMode
+  if (label && label.trim()) body.label = label.trim()
+  if (areaSqft != null && Number(areaSqft) >= 100) {
+    body.area_sqft = Math.round(Number(areaSqft))
+  }
+  if (userRentInrSqft != null && Number(userRentInrSqft) > 0) {
+    body.user_rent_inr_sqft = Number(userRentInrSqft)
+  }
+
+  return requestJson('/api/v1/discovery/shortlist-hex', {
+    method: 'POST',
+    body,
+    signal,
+  })
+}
+
+/**
+ * Fetches H3 discovery grid coverage readiness across pilot cities.
+ */
+export function fetchDiscoveryCoverage({ signal } = {}) {
+  return requestJson('/api/v1/discovery/coverage', { signal })
+}

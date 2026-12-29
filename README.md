@@ -82,6 +82,10 @@ Every scanned pin receives a deterministic **0–100 Viability Score**, executiv
 | `POST` | `/api/v1/geo/facts` | Compile a scan's deterministic `FactLedger` and retrieve ranked `GeoFact`s + local `DOC-*` policies for `memo` or `chat` |
 | `GET` | `/api/v1/geo/documents` | List or filter the 18 curated municipal zoning, rent-norm, and licensing policy digests |
 | `GET` | `/api/v1/geo/eval-report` | Return the cached 30-question Geo-Semantic Grounding Eval & synthetic hallucination stress report |
+| `POST` | `/api/v1/discovery/search` | Rank Top-K precomputed H3 micro-markets under city, category, INR rent/CapEx budget, and store size filters |
+| `GET` | `/api/v1/discovery/hex-grid` | Return GeoJSON `FeatureCollection` of all H3 hexagons for Mapbox choropleth rendering and Top-10 outlines |
+| `POST` | `/api/v1/discovery/shortlist-hex` | Directly shortlist any discovered H3 hexagon into `saved_sites` with zero Overpass or Valhalla calls |
+| `GET` | `/api/v1/discovery/coverage` | Report H3 precomputation readiness and cell counts across pilot cities (`lucknow`, `jaipur`) |
 
 ---
 
@@ -155,6 +159,24 @@ cd backend && ../.venv/bin/python -m scripts.run_validation --csv data/validatio
 ```
 
 Upload a `field_verified` CSV by `POST`ing `{"csv_content": "..."}` to `/api/v1/validation/evaluate-csv`, or use the **Validation** button in the navbar to open the scorecard modal, upload a field CSV, download the template (`/api/v1/validation/template-csv`), and reset to the pilot benchmark.
+
+---
+
+## Phase 5: H3 Hexagonal Site Discovery
+
+Locentis eliminates cold-start manual pin-hunting with a deterministic **Discover Top 10** workflow built on Uber H3 spatial indexing (`h3` v4):
+
+1. **Resolution-8 Urban Tessellation (`215` Lucknow / `235` Jaipur Hexes)**:
+   `backend/app/services/h3_grid_service.py` tessellates each pilot city's WorldPop residential grid and OSM commercial footprint into resolution-8 hexagons (`~0.74 km²`), assigns unique neighborhood labels (`Hazratganj Core`, `Gomti Nagar • Vibhuti Khand Core`, `C-Scheme Core`, `Mansarovar (E)`), and stores precomputed category scores, INR rent bands, and population telemetry in `h3_hex_scores` (PostGIS `GIST` + SQLite fallback).
+2. **Budget-Aware Top-10 Ranking & Explainability**:
+   `POST /api/v1/discovery/search` dynamically scales monthly rent by `area_sqft`, classifies every hexagon as `within_budget`, `stretch_budget` (`<= 1.15x`), or `over_budget`, enriches Top-10 areas with INR break-even orders/day and payback estimates (`simulate_unit_economics`), and emits concrete numeric **Reasons** and **Risks**.
+3. **Interactive H3 Choropleth & Zero-Pin Shortlisting**:
+   Switch the navbar toggle from **Explore Pin** to **Discover Top 10** to render the continuous LVI Mapbox choropleth with `#1`–`#10` centroid badges, inspect any hexagon on hover/click, click **Shortlist Area** to persist candidates into **Shortlist** without dropping a single map pin, or click **Inspect Pin** for full OSM + Geo-Semantic AI deep-dive.
+
+```bash
+# Precompute resolution-8 H3 grids across Lucknow and Jaipur (all 6 business categories)
+cd backend && .venv/bin/python -m scripts.precompute_h3_grid --city all --resolution 8
+```
 
 ---
 

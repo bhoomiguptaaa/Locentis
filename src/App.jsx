@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, X } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, X } from 'lucide-react'
 import CityCompareModal from './components/CityCompareModal.jsx'
 import InsightsPanel from './components/InsightsPanel.jsx'
 import MapCanvas from './components/MapCanvas.jsx'
@@ -16,11 +16,17 @@ import {
   analyzeSite,
   deleteShortlistSite,
   fetchCategoryProfiles,
+  fetchDiscoveryHexGrid,
   fetchShortlist,
   rescoreSite,
   saveSiteToShortlist,
+  searchDiscoveryAreas,
+  shortlistDiscoveredHex,
 } from './services/spatialApi.js'
-import { FALLBACK_SCORING_WEIGHTS } from './constants/categories.js'
+import {
+  CATEGORY_ECONOMICS_PRESETS,
+  FALLBACK_SCORING_WEIGHTS,
+} from './constants/categories.js'
 
 const SUGGESTED_CITIES = getSuggestedCities()
 
@@ -74,6 +80,25 @@ export default function App() {
   const [shortlistError, setShortlistError] = useState(null)
   const [latestEconomicsState, setLatestEconomicsState] = useState(null)
 
+  // Phase 5: Zero-pin H3 Top-10 Discovery state
+  const [workspaceMode, setWorkspaceMode] = useState('pin')
+  const [discoveryCity, setDiscoveryCity] = useState('lucknow')
+  const [discoveryCategory, setDiscoveryCategory] = useState('cafe_fnb')
+  const [discoveryFilters, setDiscoveryFilters] = useState({
+    maxMonthlyRentInr: '',
+    maxSetupCapexInr: '',
+    areaSqft: String(CATEGORY_ECONOMICS_PRESETS.cafe_fnb.area_sqft),
+    includeOverBudgetFallback: true,
+  })
+  const [discoveryResult, setDiscoveryResult] = useState(null)
+  const [hexGridData, setHexGridData] = useState(null)
+  const [isDiscovering, setIsDiscovering] = useState(false)
+  const [discoveryError, setDiscoveryError] = useState(null)
+  const [selectedHexId, setSelectedHexId] = useState(null)
+  const [shortlistingHexId, setShortlistingHexId] = useState(null)
+  const [shortlistedHexBySiteId, setShortlistedHexBySiteId] = useState({})
+  const [discoveryToast, setDiscoveryToast] = useState('')
+
   const geocodeRequestIdRef = useRef(0)
   const geocodeAbortRef = useRef(null)
 
@@ -82,6 +107,11 @@ export default function App() {
 
   const rescoreTimerRef = useRef(null)
   const rescoreAbortRef = useRef(null)
+
+  const discoveryRequestIdRef = useRef(0)
+  const discoveryAbortRef = useRef(null)
+
+  const shortlistedHexIds = new Set(Object.values(shortlistedHexBySiteId))
 
   const currentSiteKey = buildSiteKey(siteAnalysis)
   const isSiteShortlisted = Boolean(
@@ -138,9 +168,223 @@ export default function App() {
       if (geocodeAbortRef.current) geocodeAbortRef.current.abort()
       if (scanAbortRef.current) scanAbortRef.current.abort()
       if (rescoreAbortRef.current) rescoreAbortRef.current.abort()
+      if (discoveryAbortRef.current) discoveryAbortRef.current.abort()
       if (rescoreTimerRef.current) clearTimeout(rescoreTimerRef.current)
     }
   }, [])
+
+  const runDiscovery = async ({
+    citySlug = discoveryCity,
+    businessCategory = discoveryCategory,
+    filters = discoveryFilters,
+  } = {}) => {
+    discoveryRequestIdRef.current += 1
+    const requestId = discoveryRequestIdRef.current
+    if (discoveryAbortRef.current) {
+      discoveryAbortRef.current.abort()
+    }
+    const controller = new AbortController()
+    discoveryAbortRef.current = controller
+
+    setIsDiscovering(true)
+    setDiscoveryError(null)
+
+    const parsedRent = Number(filters.maxMonthlyRentInr)
+    const parsedCapex = Number(filters.maxSetupCapexInr)
+    const parsedArea = Number(filters.areaSqft)
+    const maxMonthlyRentInr =
+      Number.isFinite(parsedRent) && parsedRent > 0 ? parsedRent : null
+    const maxSetupCapexInr =
+      Number.isFinite(parsedCapex) && parsedCapex > 0 ? parsedCapex : null
+    const areaSqft =
+      Number.isFinite(parsedArea) && parsedArea >= 100
+        ? Math.round(parsedArea)
+        : null
+
+    try {
+      const [searchRes, gridRes] = await Promise.all([
+        searchDiscoveryAreas(
+          {
+            citySlug,
+            businessCategory,
+            maxMonthlyRentInr,
+            maxSetupCapexInr,
+            areaSqft,
+            includeOverBudgetFallback: filters.includeOverBudgetFallback,
+            topK: 10,
+          },
+          { signal: controller.signal },
+        ),
+        fetchDiscoveryHexGrid(
+          {
+            citySlug,
+            businessCategory,
+            maxMonthlyRentInr,
+            maxSetupCapexInr,
+            areaSqft,
+          },
+          { signal: controller.signal },
+        ),
+      ])
+
+      if (controller.signal.aborted || requestId !== discoveryRequestIdRef.current) {
+        return
+      }
+      setDiscoveryResult(searchRes)
+      setHexGridData(gridRes)
+      setDiscoveryError(null)
+    } catch (error) {
+      if (
+        error?.name === 'AbortError' ||
+        controller.signal.aborted ||
+        requestId !== discoveryRequestIdRef.current
+      ) {
+        return
+      }
+      setDiscoveryError(error)
+    } finally {
+      if (requestId === discoveryRequestIdRef.current) {
+        discoveryAbortRef.current = null
+        setIsDiscovering(false)
+      }
+    }
+  }
+
+  const handleWorkspaceModeChange = (nextMode) => {
+    if (nextMode === workspaceMode) return
+    setSearchWarning('')
+    setDiscoveryToast('')
+    setWorkspaceMode(nextMode)
+    if (nextMode === 'discover') {
+      const currentName = selectedCityData?.name?.toLowerCase()
+      const nextCity =
+        currentName === 'jaipur'
+          ? 'jaipur'
+          : currentName === 'lucknow'
+            ? 'lucknow'
+            : discoveryCity
+      setDiscoveryCity(nextCity)
+      setSelectedHexId(null)
+      runDiscovery({
+        citySlug: nextCity,
+        businessCategory: discoveryCategory,
+        filters: discoveryFilters,
+      })
+    }
+  }
+
+  const handleDiscoveryCityChange = (nextCitySlug) => {
+    setDiscoveryCity(nextCitySlug)
+    setSelectedHexId(null)
+    setDiscoveryToast('')
+    runDiscovery({
+      citySlug: nextCitySlug,
+      businessCategory: discoveryCategory,
+      filters: discoveryFilters,
+    })
+  }
+
+  const handleDiscoveryCategoryChange = (nextCategory) => {
+    const defaultArea = String(
+      CATEGORY_ECONOMICS_PRESETS[nextCategory]?.area_sqft ?? 850,
+    )
+    const nextFilters = {
+      ...discoveryFilters,
+      areaSqft: defaultArea,
+    }
+    setDiscoveryCategory(nextCategory)
+    setDiscoveryFilters(nextFilters)
+    setSelectedHexId(null)
+    setDiscoveryToast('')
+    runDiscovery({
+      citySlug: discoveryCity,
+      businessCategory: nextCategory,
+      filters: nextFilters,
+    })
+  }
+
+  const handleDiscoveryFiltersChange = (
+    nextFilters,
+    { autoSearch = false } = {},
+  ) => {
+    setDiscoveryFilters(nextFilters)
+    if (autoSearch) {
+      runDiscovery({
+        citySlug: discoveryCity,
+        businessCategory: discoveryCategory,
+        filters: nextFilters,
+      })
+    }
+  }
+
+  const handleShortlistDiscoveredHex = async (area) => {
+    if (!area?.hex_id || shortlistingHexId) return
+    setShortlistingHexId(area.hex_id)
+    setDiscoveryError(null)
+    setDiscoveryToast('')
+
+    const parsedArea = Number(discoveryFilters.areaSqft)
+    const areaSqft =
+      Number.isFinite(parsedArea) && parsedArea >= 100
+        ? Math.round(parsedArea)
+        : null
+
+    try {
+      const saved = await shortlistDiscoveredHex({
+        hexId: area.hex_id,
+        citySlug: discoveryCity,
+        businessCategory: discoveryCategory,
+        serviceMode: discoveryResult?.service_mode || null,
+        areaSqft,
+      })
+      const nextCount = shortlistItems.some((item) => item.id === saved.id)
+        ? shortlistItems.length
+        : shortlistItems.length + 1
+      setShortlistItems((prev) => [saved, ...prev.filter((i) => i.id !== saved.id)])
+      setShortlistedHexBySiteId((prev) => ({ ...prev, [saved.id]: area.hex_id }))
+      setDiscoveryToast(
+        `Shortlisted "${saved.label}" — saved to Shortlist (${nextCount}).`,
+      )
+    } catch (error) {
+      setDiscoveryError(error)
+    } finally {
+      setShortlistingHexId(null)
+    }
+  }
+
+  const handleInspectDiscoveredHex = (area) => {
+    if (!area) return
+    const cityLabel = discoveryCity === 'jaipur' ? 'Jaipur' : 'Lucknow'
+    const cityProfile = analyzeCityData(cityLabel)
+    const nextCoords = { lat: area.center_lat, lng: area.center_lng }
+    const nextMode =
+      discoveryResult?.service_mode ||
+      categoryProfiles?.[discoveryCategory]?.default_mode ||
+      DEFAULT_SERVICE_MODE_BY_CATEGORY[discoveryCategory] ||
+      'walk_in'
+
+    setWorkspaceMode('pin')
+    setFocusedHotspot(null)
+    setSearchWarning('')
+    setDiscoveryToast('')
+    if (cityProfile) {
+      setSearchQuery(cityProfile.name)
+      setSelectedCityData(cityProfile)
+    }
+    setScanCategory(discoveryCategory)
+    setServiceMode(nextMode)
+    setScoringWeights(null)
+    setTargetCoords(nextCoords)
+    setUserRentInrSqft(null)
+    setActiveTab('site-score')
+    runSpatialScan({
+      ...nextCoords,
+      category: discoveryCategory,
+      mode: nextMode,
+      cityName: cityProfile?.name || cityLabel,
+      userRent: null,
+    })
+  }
 
   const runSpatialScan = async ({
     lat,
@@ -218,6 +462,16 @@ export default function App() {
   const selectCity = async (cityName) => {
     const trimmed = typeof cityName === 'string' ? cityName.trim() : ''
     if (!trimmed) return
+
+    const lower = trimmed.toLowerCase()
+    if (workspaceMode === 'discover' && (lower === 'lucknow' || lower === 'jaipur')) {
+      handleDiscoveryCityChange(lower)
+      return
+    }
+
+    if (workspaceMode === 'discover') {
+      setWorkspaceMode('pin')
+    }
 
     geocodeRequestIdRef.current += 1
     const currentRequestId = geocodeRequestIdRef.current
@@ -524,9 +778,17 @@ export default function App() {
   const handleDeleteShortlistSite = async (siteId) => {
     await deleteShortlistSite(siteId)
     setShortlistItems((prev) => prev.filter((item) => item.id !== siteId))
+    setShortlistedHexBySiteId((prev) => {
+      if (!(siteId in prev)) return prev
+      const next = { ...prev }
+      delete next[siteId]
+      return next
+    })
   }
 
   const handleLoadShortlistedSite = (site) => {
+    setWorkspaceMode('pin')
+    setDiscoveryToast('')
     const cityName = site.city_name || 'India Site'
     const cityProfile = analyzeCityData(cityName, {
       name: cityName,
@@ -608,9 +870,35 @@ export default function App() {
         onOpenValidation={() => setIsValidationOpen(true)}
         shortlistCount={shortlistItems.length}
         isSearching={isSearching}
+        workspaceMode={workspaceMode}
+        onWorkspaceModeChange={handleWorkspaceModeChange}
+        discoveryCity={discoveryCity}
       />
 
       <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-5 sm:px-6">
+        {discoveryToast && (
+          <div
+            role="status"
+            className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200 shadow-sm"
+          >
+            <div className="flex items-center gap-2.5">
+              <CheckCircle2
+                className="h-4 w-4 shrink-0 text-emerald-400"
+                aria-hidden="true"
+              />
+              <span>{discoveryToast}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDiscoveryToast('')}
+              aria-label="Dismiss notification"
+              className="cursor-pointer rounded-md p-1 text-emerald-300 transition hover:bg-emerald-500/20 hover:text-emerald-100"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
         {searchWarning && (
           <div
             role="alert"
@@ -655,6 +943,17 @@ export default function App() {
             onClearEvidence={() => setActiveEvidence(null)}
             isAnalyzingSite={isAnalyzingSite}
             siteAnalysisError={siteAnalysisError}
+            workspaceMode={workspaceMode}
+            discoveryCity={discoveryCity}
+            discoveryCategory={discoveryCategory}
+            hexGridData={hexGridData}
+            isDiscovering={isDiscovering}
+            selectedHexId={selectedHexId}
+            onSelectHex={setSelectedHexId}
+            onShortlistHex={handleShortlistDiscoveredHex}
+            onInspectHex={handleInspectDiscoveredHex}
+            shortlistingHexId={shortlistingHexId}
+            shortlistedHexIds={shortlistedHexIds}
           />
           <InsightsPanel
             activeTab={activeTab}
@@ -690,6 +989,27 @@ export default function App() {
             userRentInrSqft={userRentInrSqft}
             onApplyUserRent={applyUserRentNow}
             onResetUserRent={() => applyUserRentNow(null)}
+            workspaceMode={workspaceMode}
+            discoveryProps={{
+              discoveryCity,
+              onCityChange: handleDiscoveryCityChange,
+              discoveryCategory,
+              onCategoryChange: handleDiscoveryCategoryChange,
+              discoveryFilters,
+              onFiltersChange: handleDiscoveryFiltersChange,
+              onSearch: () => runDiscovery(),
+              isLoading: isDiscovering,
+              error: discoveryError,
+              discoveryResult,
+              selectedHexId,
+              onSelectHex: setSelectedHexId,
+              shortlistingHexId,
+              shortlistedHexIds,
+              onShortlistHex: handleShortlistDiscoveredHex,
+              onInspectHex: handleInspectDiscoveredHex,
+              shortlistCount: shortlistItems.length,
+              onOpenShortlist: () => setIsShortlistOpen(true),
+            }}
           />
         </div>
       </main>

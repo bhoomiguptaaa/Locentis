@@ -2,9 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
 import {
+  BookmarkCheck,
+  BookmarkPlus,
   Crosshair,
   FileText,
   Globe2,
+  Hexagon,
   KeyRound,
   Layers,
   Loader2,
@@ -75,6 +78,49 @@ const EVIDENCE_POIS_DOT_ID = 'evidence-pois-dot'
 const EVIDENCE_POIS_LABEL_ID = 'evidence-pois-label'
 const EVIDENCE_PIN_SOURCE_ID = 'evidence-pin-source'
 const EVIDENCE_PIN_RING_ID = 'evidence-pin-ring'
+
+// Phase 5 H3 hexagonal choropleth GeoJSON sources & layers
+const H3_HEX_SOURCE_ID = 'h3-hex-source'
+const H3_HEX_FILL_ID = 'h3-hex-fill'
+const H3_HEX_OUTLINE_ID = 'h3-hex-outline'
+const H3_HEX_TOP10_OUTLINE_ID = 'h3-hex-top10-outline'
+const H3_HEX_SELECTED_OUTLINE_ID = 'h3-hex-selected-outline'
+const H3_CENTROIDS_SOURCE_ID = 'h3-hex-centroids-source'
+const H3_RANK_LABELS_ID = 'h3-hex-rank-labels'
+
+const PIN_LAYER_IDS = [
+  CATCHMENT_FILL_ID,
+  CATCHMENT_LINE_ID,
+  POIS_CIRCLE_ID,
+  EVIDENCE_CATCHMENT_LINE_ID,
+  EVIDENCE_QUADRANT_FILL_ID,
+  EVIDENCE_QUADRANT_LINE_ID,
+  EVIDENCE_LINES_LAYER_ID,
+  EVIDENCE_PIN_RING_ID,
+  EVIDENCE_POIS_HALO_ID,
+  EVIDENCE_POIS_DOT_ID,
+  EVIDENCE_POIS_LABEL_ID,
+]
+
+const H3_LAYER_IDS = [
+  H3_HEX_FILL_ID,
+  H3_HEX_OUTLINE_ID,
+  H3_HEX_TOP10_OUTLINE_ID,
+  H3_HEX_SELECTED_OUTLINE_ID,
+  H3_RANK_LABELS_ID,
+]
+
+const DISCOVERY_CITY_VIEWPORTS = {
+  lucknow: { center: [80.9462, 26.8467], zoom: 11.7, label: 'Lucknow' },
+  jaipur: { center: [75.7873, 26.9124], zoom: 11.7, label: 'Jaipur' },
+}
+
+const DISCOVERY_BUDGET_LABELS = {
+  within_budget: 'Within Budget',
+  stretch_budget: 'Stretch (+15%)',
+  over_budget: 'Over Budget',
+  no_budget_set: 'No Cap',
+}
 
 const QUADRANT_BEARING_RANGES = {
   NE: [0, 90],
@@ -621,6 +667,120 @@ function syncGeoJsonLayers(
   }
 }
 
+function buildTop10CentroidGeoJson(hexGridData) {
+  const features = []
+  for (const feat of hexGridData?.features || []) {
+    const props = feat?.properties || {}
+    if (!props.is_top_10 || props.rank == null) continue
+    if (props.center_lng == null || props.center_lat == null) continue
+    features.push({
+      type: 'Feature',
+      properties: {
+        hex_id: props.hex_id,
+        rank: props.rank,
+        rankLabel: `#${props.rank}`,
+      },
+      geometry: {
+        type: 'Point',
+        coordinates: [Number(props.center_lng), Number(props.center_lat)],
+      },
+    })
+  }
+  return { type: 'FeatureCollection', features }
+}
+
+function createHexHoverPopupContent(props) {
+  const root = document.createElement('div')
+  root.style.cssText = 'min-width:205px;max-width:255px;font-family:inherit;'
+
+  const topRow = document.createElement('div')
+  topRow.style.cssText =
+    'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;'
+
+  const rankBadge = document.createElement('span')
+  rankBadge.textContent = props.is_top_10 ? `Top #${props.rank}` : 'H3 Cell'
+  rankBadge.style.cssText = props.is_top_10
+    ? 'font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#6ee7b7;'
+    : 'font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;color:#94a3b8;'
+
+  const scoreChip = document.createElement('span')
+  scoreChip.textContent = `LVI ${Number(props.viability_score || 0).toFixed(1)} (${props.grade || '-'})`
+  scoreChip.style.cssText = 'font-size:11px;font-weight:700;color:#fbbf24;'
+
+  topRow.appendChild(rankBadge)
+  topRow.appendChild(scoreChip)
+
+  const title = document.createElement('h4')
+  title.textContent = String(props.locality_label || props.hex_id || 'Area')
+  title.style.cssText =
+    'margin:0 0 4px 0;font-size:12.5px;font-weight:600;line-height:1.3;color:#f8fafc;'
+
+  const rentRow = document.createElement('p')
+  const monthlyRent = Math.round(Number(props.effective_monthly_rent_inr || 0)).toLocaleString('en-IN')
+  const fitLabel = DISCOVERY_BUDGET_LABELS[props.budget_fit] || String(props.budget_fit || '')
+  rentRow.textContent = `₹${monthlyRent}/mo • ${fitLabel}`
+  rentRow.style.cssText = 'margin:0;font-size:11px;color:#cbd5e1;'
+
+  root.appendChild(topRow)
+  root.appendChild(title)
+  root.appendChild(rentRow)
+
+  return root
+}
+
+function syncH3ChoroplethLayers(
+  map,
+  { workspaceMode, hexGridData, selectedHexId, layerToggles },
+) {
+  const isDiscover = workspaceMode === 'discover'
+
+  for (const layerId of PIN_LAYER_IDS) {
+    if (map.getLayer(layerId)) {
+      map.setLayoutProperty(layerId, 'visibility', isDiscover ? 'none' : 'visible')
+    }
+  }
+  if (map.getLayer(POIS_HEATMAP_ID)) {
+    map.setLayoutProperty(
+      POIS_HEATMAP_ID,
+      'visibility',
+      !isDiscover && layerToggles?.heatmap ? 'visible' : 'none',
+    )
+  }
+
+  for (const h3LayerId of H3_LAYER_IDS) {
+    if (map.getLayer(h3LayerId)) {
+      map.setLayoutProperty(h3LayerId, 'visibility', isDiscover ? 'visible' : 'none')
+    }
+  }
+
+  const hexSrc = map.getSource(H3_HEX_SOURCE_ID)
+  const centroidsSrc = map.getSource(H3_CENTROIDS_SOURCE_ID)
+
+  if (!isDiscover) {
+    if (hexSrc) hexSrc.setData({ type: 'FeatureCollection', features: [] })
+    if (centroidsSrc) centroidsSrc.setData({ type: 'FeatureCollection', features: [] })
+    return
+  }
+
+  if (hexSrc) {
+    hexSrc.setData(
+      hexGridData?.features
+        ? { type: 'FeatureCollection', features: hexGridData.features }
+        : { type: 'FeatureCollection', features: [] },
+    )
+  }
+  if (centroidsSrc) {
+    centroidsSrc.setData(buildTop10CentroidGeoJson(hexGridData))
+  }
+  if (map.getLayer(H3_HEX_SELECTED_OUTLINE_ID)) {
+    map.setFilter(H3_HEX_SELECTED_OUTLINE_ID, [
+      '==',
+      ['get', 'hex_id'],
+      selectedHexId || '',
+    ])
+  }
+}
+
 function syncEvidenceGeoJsonLayers(map, layerParams, { fitCamera = false } = {}) {
   const data = buildEvidenceGeoJsonData(layerParams)
   const sources = [
@@ -705,6 +865,17 @@ export default function MapCanvas({
   onClearEvidence,
   isAnalyzingSite = false,
   siteAnalysisError = null,
+  workspaceMode = 'pin',
+  discoveryCity = 'lucknow',
+  discoveryCategory = 'cafe_fnb',
+  hexGridData = null,
+  isDiscovering = false,
+  selectedHexId = null,
+  onSelectHex,
+  onShortlistHex,
+  onInspectHex,
+  shortlistingHexId = null,
+  shortlistedHexIds = new Set(),
 }) {
   const [layerToggles, setLayerToggles] = useState({
     competitors: true,
@@ -742,6 +913,17 @@ export default function MapCanvas({
         onClearEvidence={onClearEvidence}
         isAnalyzingSite={isAnalyzingSite}
         siteAnalysisError={siteAnalysisError}
+        workspaceMode={workspaceMode}
+        discoveryCity={discoveryCity}
+        discoveryCategory={discoveryCategory}
+        hexGridData={hexGridData}
+        isDiscovering={isDiscovering}
+        selectedHexId={selectedHexId}
+        onSelectHex={onSelectHex}
+        onShortlistHex={onShortlistHex}
+        onInspectHex={onInspectHex}
+        shortlistingHexId={shortlistingHexId}
+        shortlistedHexIds={shortlistedHexIds}
       />
     )
   }
@@ -769,6 +951,17 @@ export default function MapCanvas({
       onClearEvidence={onClearEvidence}
       isAnalyzingSite={isAnalyzingSite}
       siteAnalysisError={siteAnalysisError}
+      workspaceMode={workspaceMode}
+      discoveryCity={discoveryCity}
+      discoveryCategory={discoveryCategory}
+      hexGridData={hexGridData}
+      isDiscovering={isDiscovering}
+      selectedHexId={selectedHexId}
+      onSelectHex={onSelectHex}
+      onShortlistHex={onShortlistHex}
+      onInspectHex={onInspectHex}
+      shortlistingHexId={shortlistingHexId}
+      shortlistedHexIds={shortlistedHexIds}
     />
   )
 }
@@ -795,6 +988,17 @@ function LiveMapboxCanvas({
   onClearEvidence,
   isAnalyzingSite,
   siteAnalysisError,
+  workspaceMode,
+  discoveryCity,
+  discoveryCategory,
+  hexGridData,
+  isDiscovering,
+  selectedHexId,
+  onSelectHex,
+  onShortlistHex,
+  onInspectHex,
+  shortlistingHexId,
+  shortlistedHexIds,
 }) {
   const mapContainerRef = useRef(null)
   const mapRef = useRef(null)
@@ -802,10 +1006,13 @@ function LiveMapboxCanvas({
   const hotspotEntriesRef = useRef([])
   const targetMarkerRef = useRef(null)
   const poiPopupRef = useRef(null)
+  const hexHoverPopupRef = useRef(null)
 
   const focusedHotspotRef = useRef(focusedHotspot)
   const onSelectHotspotRef = useRef(onSelectHotspot)
   const onScanLocationRef = useRef(onScanLocation)
+  const onSelectHexRef = useRef(onSelectHex)
+  const workspaceModeRef = useRef(workspaceMode)
   const isSwitchingPopupRef = useRef(false)
   const latestLayerStateRef = useRef({
     targetCoords,
@@ -815,13 +1022,18 @@ function LiveMapboxCanvas({
     siteAnalysis,
     activeEvidence,
     layerToggles,
+    workspaceMode,
+    hexGridData,
+    selectedHexId,
   })
 
   useEffect(() => {
     focusedHotspotRef.current = focusedHotspot
     onSelectHotspotRef.current = onSelectHotspot
     onScanLocationRef.current = onScanLocation
-  }, [focusedHotspot, onSelectHotspot, onScanLocation])
+    onSelectHexRef.current = onSelectHex
+    workspaceModeRef.current = workspaceMode
+  }, [focusedHotspot, onSelectHotspot, onScanLocation, onSelectHex, workspaceMode])
 
   useEffect(() => {
     latestLayerStateRef.current = {
@@ -832,6 +1044,9 @@ function LiveMapboxCanvas({
       siteAnalysis,
       activeEvidence,
       layerToggles,
+      workspaceMode,
+      hexGridData,
+      selectedHexId,
     }
   }, [
     targetCoords,
@@ -841,6 +1056,9 @@ function LiveMapboxCanvas({
     siteAnalysis,
     activeEvidence,
     layerToggles,
+    workspaceMode,
+    hexGridData,
+    selectedHexId,
   ])
 
   useEffect(() => {
@@ -1071,6 +1289,137 @@ function LiveMapboxCanvas({
         },
       })
 
+      // Phase 5 H3 hexagonal choropleth GeoJSON layers
+      map.addSource(H3_HEX_SOURCE_ID, {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      })
+      map.addSource(H3_CENTROIDS_SOURCE_ID, {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      })
+
+      map.addLayer({
+        id: H3_HEX_FILL_ID,
+        type: 'fill',
+        source: H3_HEX_SOURCE_ID,
+        layout: { visibility: 'none' },
+        paint: {
+          'fill-color': [
+            'interpolate',
+            ['linear'],
+            ['get', 'viability_score'],
+            25,
+            '#1e293b',
+            45,
+            '#0e7490',
+            60,
+            '#10b981',
+            75,
+            '#f59e0b',
+          ],
+          'fill-opacity': [
+            'case',
+            ['==', ['get', 'budget_fit'], 'over_budget'],
+            0.25,
+            ['boolean', ['get', 'is_top_10'], false],
+            0.72,
+            0.45,
+          ],
+        },
+      })
+
+      map.addLayer({
+        id: H3_HEX_OUTLINE_ID,
+        type: 'line',
+        source: H3_HEX_SOURCE_ID,
+        layout: { visibility: 'none' },
+        paint: {
+          'line-color': '#334155',
+          'line-width': 0.9,
+          'line-opacity': 0.8,
+        },
+      })
+
+      map.addLayer({
+        id: H3_HEX_TOP10_OUTLINE_ID,
+        type: 'line',
+        source: H3_HEX_SOURCE_ID,
+        filter: ['==', ['get', 'is_top_10'], true],
+        layout: { visibility: 'none' },
+        paint: {
+          'line-color': '#34d399',
+          'line-width': 2.2,
+          'line-opacity': 0.95,
+        },
+      })
+
+      map.addLayer({
+        id: H3_HEX_SELECTED_OUTLINE_ID,
+        type: 'line',
+        source: H3_HEX_SOURCE_ID,
+        filter: ['==', ['get', 'hex_id'], ''],
+        layout: { visibility: 'none' },
+        paint: {
+          'line-color': '#fbbf24',
+          'line-width': 3.2,
+          'line-opacity': 1,
+        },
+      })
+
+      map.addLayer({
+        id: H3_RANK_LABELS_ID,
+        type: 'symbol',
+        source: H3_CENTROIDS_SOURCE_ID,
+        layout: {
+          visibility: 'none',
+          'text-field': ['get', 'rankLabel'],
+          'text-size': 12,
+          'text-allow-overlap': true,
+        },
+        paint: {
+          'text-color': '#fef3c7',
+          'text-halo-color': '#020617',
+          'text-halo-width': 1.75,
+        },
+      })
+
+      map.on('mousemove', H3_HEX_FILL_ID, (event) => {
+        if (workspaceModeRef.current !== 'discover') return
+        const feature = event.features?.[0]
+        if (!feature) return
+        map.getCanvas().style.cursor = 'pointer'
+        if (!hexHoverPopupRef.current) {
+          hexHoverPopupRef.current = new mapboxgl.Popup({
+            closeButton: false,
+            closeOnClick: false,
+            offset: 12,
+            maxWidth: '270px',
+            className: 'locentis-mapbox-popup',
+          })
+        }
+        hexHoverPopupRef.current
+          .setLngLat(event.lngLat)
+          .setDOMContent(createHexHoverPopupContent(feature.properties || {}))
+          .addTo(map)
+      })
+
+      map.on('mouseleave', H3_HEX_FILL_ID, () => {
+        map.getCanvas().style.cursor = ''
+        if (hexHoverPopupRef.current) {
+          hexHoverPopupRef.current.remove()
+        }
+      })
+
+      map.on('click', H3_HEX_FILL_ID, (event) => {
+        if (workspaceModeRef.current !== 'discover') return
+        const feature = event.features?.[0]
+        const clickedId = feature?.properties?.hex_id
+        if (clickedId) {
+          onSelectHexRef.current?.(clickedId)
+        }
+      })
+
       map.on('mouseenter', POIS_CIRCLE_ID, () => {
         map.getCanvas().style.cursor = 'pointer'
       })
@@ -1080,6 +1429,7 @@ function LiveMapboxCanvas({
       })
 
       map.on('click', POIS_CIRCLE_ID, (event) => {
+        if (workspaceModeRef.current === 'discover') return
         const feature = event.features?.[0]
         if (!feature) return
 
@@ -1101,6 +1451,7 @@ function LiveMapboxCanvas({
       })
 
       map.on('click', (event) => {
+        if (workspaceModeRef.current === 'discover') return
         if (event.originalEvent?.target?.closest?.('.mapboxgl-marker')) {
           return
         }
@@ -1117,6 +1468,7 @@ function LiveMapboxCanvas({
 
       syncGeoJsonLayers(map, latestLayerStateRef.current)
       syncEvidenceGeoJsonLayers(map, latestLayerStateRef.current)
+      syncH3ChoroplethLayers(map, latestLayerStateRef.current)
     })
 
     const resizeObserver = new ResizeObserver(() => {
@@ -1130,6 +1482,10 @@ function LiveMapboxCanvas({
       if (poiPopupRef.current) {
         poiPopupRef.current.remove()
         poiPopupRef.current = null
+      }
+      if (hexHoverPopupRef.current) {
+        hexHoverPopupRef.current.remove()
+        hexHoverPopupRef.current = null
       }
       if (targetMarkerRef.current) {
         targetMarkerRef.current.remove()
@@ -1155,7 +1511,7 @@ function LiveMapboxCanvas({
       targetMarkerRef.current = null
     }
 
-    if (targetCoords) {
+    if (targetCoords && workspaceMode !== 'discover') {
       targetMarkerRef.current = new mapboxgl.Marker({
         element: createTargetPinElement(),
         anchor: 'center',
@@ -1185,6 +1541,21 @@ function LiveMapboxCanvas({
         },
         { fitCamera: Boolean(activeEvidence) },
       )
+      syncH3ChoroplethLayers(map, {
+        workspaceMode,
+        hexGridData,
+        selectedHexId,
+        layerToggles,
+      })
+    }
+
+    if (workspaceMode === 'discover' && poiPopupRef.current) {
+      poiPopupRef.current.remove()
+      poiPopupRef.current = null
+    }
+    if (workspaceMode !== 'discover' && hexHoverPopupRef.current) {
+      hexHoverPopupRef.current.remove()
+      hexHoverPopupRef.current = null
     }
   }, [
     targetCoords,
@@ -1194,7 +1565,43 @@ function LiveMapboxCanvas({
     siteAnalysis,
     activeEvidence,
     layerToggles,
+    workspaceMode,
+    hexGridData,
+    selectedHexId,
   ])
+
+  // Frame city overview camera when switching into Discovery mode or changing city.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
+    if (workspaceMode === 'discover') {
+      const vp =
+        DISCOVERY_CITY_VIEWPORTS[discoveryCity] || DISCOVERY_CITY_VIEWPORTS.lucknow
+      map.flyTo({
+        center: vp.center,
+        zoom: vp.zoom,
+        speed: 1.35,
+        essential: true,
+      })
+    }
+  }, [workspaceMode, discoveryCity])
+
+  // Ease camera to selected hexagon in Discovery mode.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || workspaceMode !== 'discover' || !selectedHexId) return
+    const match = (hexGridData?.features || []).find(
+      (f) => f?.properties?.hex_id === selectedHexId,
+    )
+    const props = match?.properties
+    if (props?.center_lng != null && props?.center_lat != null) {
+      map.easeTo({
+        center: [Number(props.center_lng), Number(props.center_lat)],
+        zoom: Math.max(map.getZoom(), 12.6),
+        duration: 500,
+      })
+    }
+  }, [workspaceMode, selectedHexId, hexGridData])
 
   // Sync camera flyTo and commercial hotspot markers whenever cityData changes.
   useEffect(() => {
@@ -1208,6 +1615,10 @@ function LiveMapboxCanvas({
     }
     hotspotEntriesRef.current = []
     isSwitchingPopupRef.current = false
+
+    if (workspaceMode === 'discover') {
+      return undefined
+    }
 
     if (!cityData) {
       map.flyTo({
@@ -1280,12 +1691,12 @@ function LiveMapboxCanvas({
       }
       isSwitchingPopupRef.current = false
     }
-  }, [cityData])
+  }, [cityData, workspaceMode])
 
   // Fly to focused hotspot and open its popup when changed from charts or map bar.
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !cityData) return
+    if (!map || !cityData || workspaceMode === 'discover') return
 
     if (!focusedHotspot) {
       isSwitchingPopupRef.current = true
@@ -1323,7 +1734,14 @@ function LiveMapboxCanvas({
     if (!targetEntry.popup.isOpen()) {
       targetEntry.marker.togglePopup()
     }
-  }, [focusedHotspot, cityData])
+  }, [focusedHotspot, cityData, workspaceMode])
+
+  const selectedHexProps =
+    workspaceMode === 'discover' && selectedHexId
+      ? (hexGridData?.features || []).find(
+          (f) => f?.properties?.hex_id === selectedHexId,
+        )?.properties || null
+      : null
 
   const displayCoords = targetCoords
     ? `${targetCoords.lat.toFixed(4)}°, ${targetCoords.lng.toFixed(4)}°`
@@ -1343,109 +1761,136 @@ function LiveMapboxCanvas({
         aria-label="Mapbox interactive city map"
       />
 
-      {/* Top overlays: status + city/coords + floating Spatial Scan Control Bar */}
-      <div className="pointer-events-none relative z-10 space-y-2 p-3.5 pr-14">
-        <div className="flex flex-wrap items-center gap-2">
-          <ScanStatusPill
-            isSearching={isSearching}
-            isAnalyzingSite={isAnalyzingSite}
-            siteAnalysis={siteAnalysis}
-            siteAnalysisError={siteAnalysisError}
-            hasMapbox
+      {/* Top overlays */}
+      {workspaceMode === 'discover' ? (
+        <div className="pointer-events-none relative z-10 p-3.5 pr-14">
+          <DiscoveryMapStatusBar
+            discoveryCity={discoveryCity}
+            discoveryCategory={discoveryCategory}
+            hexGridData={hexGridData}
+            isDiscovering={isDiscovering}
           />
-
-          {cityData ? (
-            <div className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-slate-950/85 px-3 py-1.5 text-xs font-medium text-emerald-300 shadow-lg backdrop-blur-md">
-              <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>
-                {cityData.name}, {cityData.country}
-              </span>
-              {cityData.isEstimated && (
-                <span className="ml-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-300">
-                  Estimated
-                </span>
-              )}
-            </div>
-          ) : (
-            <div className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-slate-800 bg-slate-950/80 px-3 py-1.5 text-xs text-slate-300 backdrop-blur-md">
-              <Navigation className="h-3.5 w-3.5 text-teal-400" aria-hidden="true" />
-              <span>Click anywhere inside India to scan live OSM POIs</span>
-            </div>
-          )}
-
-          {displayCoords && (
-            <div className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-teal-500/30 bg-slate-950/85 px-3 py-1.5 font-mono text-[11px] text-teal-300 shadow-lg backdrop-blur-md">
-              <Globe2
-                className="h-3.5 w-3.5 shrink-0 text-teal-400"
-                aria-hidden="true"
-              />
-              <span>{displayCoords}</span>
-            </div>
-          )}
         </div>
+      ) : (
+        <div className="pointer-events-none relative z-10 space-y-2 p-3.5 pr-14">
+          <div className="flex flex-wrap items-center gap-2">
+            <ScanStatusPill
+              isSearching={isSearching}
+              isAnalyzingSite={isAnalyzingSite}
+              siteAnalysis={siteAnalysis}
+              siteAnalysisError={siteAnalysisError}
+              hasMapbox
+            />
 
-        <SpatialControlBar
-          scanCategory={scanCategory}
-          onScanCategoryChange={onScanCategoryChange}
-          serviceMode={serviceMode}
-          onServiceModeChange={onServiceModeChange}
-          scanRadius={scanRadius}
-          onScanRadiusChange={onScanRadiusChange}
-          travelTimeMin={travelTimeMin}
-          onTravelTimeChange={onTravelTimeChange}
-          layerToggles={layerToggles}
-          onToggleLayer={onToggleLayer}
-        />
-      </div>
+            {cityData ? (
+              <div className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-slate-950/85 px-3 py-1.5 text-xs font-medium text-emerald-300 shadow-lg backdrop-blur-md">
+                <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {cityData.name}, {cityData.country}
+                </span>
+                {cityData.isEstimated && (
+                  <span className="ml-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-300">
+                    Estimated
+                  </span>
+                )}
+              </div>
+            ) : (
+              <div className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-slate-800 bg-slate-950/80 px-3 py-1.5 text-xs text-slate-300 backdrop-blur-md">
+                <Navigation className="h-3.5 w-3.5 text-teal-400" aria-hidden="true" />
+                <span>Click anywhere inside India to scan live OSM POIs</span>
+              </div>
+            )}
 
-      {/* Bottom overlays: Active Map Evidence Callout + Commercial Hotspots bar */}
-      {(activeEvidence || cityData?.hotspots?.length > 0) && (
+            {displayCoords && (
+              <div className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-teal-500/30 bg-slate-950/85 px-3 py-1.5 font-mono text-[11px] text-teal-300 shadow-lg backdrop-blur-md">
+                <Globe2
+                  className="h-3.5 w-3.5 shrink-0 text-teal-400"
+                  aria-hidden="true"
+                />
+                <span>{displayCoords}</span>
+              </div>
+            )}
+          </div>
+
+          <SpatialControlBar
+            scanCategory={scanCategory}
+            onScanCategoryChange={onScanCategoryChange}
+            serviceMode={serviceMode}
+            onServiceModeChange={onServiceModeChange}
+            scanRadius={scanRadius}
+            onScanRadiusChange={onScanRadiusChange}
+            travelTimeMin={travelTimeMin}
+            onTravelTimeChange={onTravelTimeChange}
+            layerToggles={layerToggles}
+            onToggleLayer={onToggleLayer}
+          />
+        </div>
+      )}
+
+      {/* Bottom overlays */}
+      {workspaceMode === 'discover' ? (
         <div className="pointer-events-none relative z-10 mt-auto space-y-2.5 p-3.5 sm:p-4">
-          {activeEvidence && (
-            <ActiveEvidenceCallout
-              activeEvidence={activeEvidence}
-              onClear={onClearEvidence}
+          {selectedHexProps && (
+            <SelectedHexActionPill
+              hexProps={selectedHexProps}
+              isShortlisted={shortlistedHexIds.has(selectedHexProps.hex_id)}
+              isShortlisting={shortlistingHexId === selectedHexProps.hex_id}
+              onShortlist={() => onShortlistHex?.(selectedHexProps)}
+              onInspect={() => onInspectHex?.(selectedHexProps)}
+              onClear={() => onSelectHex?.(null)}
             />
           )}
-
-          {cityData?.hotspots?.length > 0 && (
-            <div className="pointer-events-auto rounded-xl border border-slate-800/90 bg-slate-950/90 p-2.5 shadow-2xl backdrop-blur-md">
-              <div className="mb-2 flex items-center justify-between gap-2 px-1">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
-                  <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
-                  {cityData.hotspots.length} Commercial Hotspots
-                </span>
-                <span className="text-[11px] text-slate-400">
-                  Click a hotspot to fly &amp; scan
-                </span>
-              </div>
-
-              <div className="flex flex-wrap gap-1.5 pb-0.5">
-                {cityData.hotspots.map((hotspot) => {
-                  const isActive = focusedHotspot?.name === hotspot.name
-                  return (
-                    <button
-                      key={hotspot.name}
-                      type="button"
-                      onClick={() => onSelectHotspot?.(hotspot)}
-                      aria-pressed={isActive}
-                      className={`flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-xs transition focus:ring-2 focus:ring-emerald-500/40 focus:outline-none ${
-                        isActive
-                          ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200 ring-1 ring-emerald-500/30'
-                          : 'border-slate-800 bg-slate-900/80 text-slate-300 hover:border-slate-700 hover:bg-slate-800/80 hover:text-slate-100'
-                      }`}
-                    >
-                      <span className="font-medium">{hotspot.name}</span>
-                      <span className="rounded bg-slate-950/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-teal-300">
-                        {hotspot.opportunityScore}
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-          )}
+          <H3ScoreLegend hexGridData={hexGridData} />
         </div>
+      ) : (
+        (activeEvidence || cityData?.hotspots?.length > 0) && (
+          <div className="pointer-events-none relative z-10 mt-auto space-y-2.5 p-3.5 sm:p-4">
+            {activeEvidence && (
+              <ActiveEvidenceCallout
+                activeEvidence={activeEvidence}
+                onClear={onClearEvidence}
+              />
+            )}
+
+            {cityData?.hotspots?.length > 0 && (
+              <div className="pointer-events-auto rounded-xl border border-slate-800/90 bg-slate-950/90 p-2.5 shadow-2xl backdrop-blur-md">
+                <div className="mb-2 flex items-center justify-between gap-2 px-1">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+                    <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                    {cityData.hotspots.length} Commercial Hotspots
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    Click a hotspot to fly &amp; scan
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5 pb-0.5">
+                  {cityData.hotspots.map((hotspot) => {
+                    const isActive = focusedHotspot?.name === hotspot.name
+                    return (
+                      <button
+                        key={hotspot.name}
+                        type="button"
+                        onClick={() => onSelectHotspot?.(hotspot)}
+                        aria-pressed={isActive}
+                        className={`flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-xs transition focus:ring-2 focus:ring-emerald-500/40 focus:outline-none ${
+                          isActive
+                            ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200 ring-1 ring-emerald-500/30'
+                            : 'border-slate-800 bg-slate-900/80 text-slate-300 hover:border-slate-700 hover:bg-slate-800/80 hover:text-slate-100'
+                        }`}
+                      >
+                        <span className="font-medium">{hotspot.name}</span>
+                        <span className="rounded bg-slate-950/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-teal-300">
+                          {hotspot.opportunityScore}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )
       )}
     </section>
   )
@@ -1859,6 +2304,167 @@ function SpatialControlBar({
           )
         })}
       </div>
+    </div>
+  )
+}
+
+function DiscoveryMapStatusBar({
+  discoveryCity,
+  discoveryCategory,
+  hexGridData,
+  isDiscovering,
+}) {
+  const cityLabel =
+    DISCOVERY_CITY_VIEWPORTS[discoveryCity]?.label || discoveryCity
+  const catLabel =
+    BUSINESS_CATEGORIES.find((c) => c.id === discoveryCategory)?.label ||
+    discoveryCategory
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-emerald-500/40 bg-slate-950/90 px-3 py-1.5 text-xs font-medium text-emerald-300 shadow-lg backdrop-blur-md">
+        {isDiscovering ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+        ) : (
+          <Hexagon className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+        )}
+        <span>
+          {isDiscovering
+            ? 'Loading H3 Choropleth...'
+            : `H3 Res-8 Grid • ${hexGridData?.total_hexes ?? 0} Hexes`}
+        </span>
+      </div>
+
+      <div className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-950/85 px-3 py-1.5 text-xs font-medium text-slate-200 shadow-lg backdrop-blur-md">
+        <MapPin className="h-3.5 w-3.5 text-teal-400" aria-hidden="true" />
+        <span>
+          {cityLabel} • {catLabel}
+        </span>
+      </div>
+
+      {hexGridData && (
+        <div className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-cyan-500/35 bg-slate-950/85 px-3 py-1.5 text-[11px] font-medium text-cyan-300 shadow-lg backdrop-blur-md">
+          <span>
+            {hexGridData.service_mode === 'delivery'
+              ? 'Delivery Isochrone Mode'
+              : 'Walk-In Street Radius Mode'}
+          </span>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SelectedHexActionPill({
+  hexProps,
+  isShortlisted,
+  isShortlisting,
+  onShortlist,
+  onInspect,
+  onClear,
+}) {
+  const fitLabel =
+    DISCOVERY_BUDGET_LABELS[hexProps.budget_fit] || String(hexProps.budget_fit || '')
+  return (
+    <div
+      role="region"
+      aria-label="Selected hexagon quick actions"
+      className="pointer-events-auto flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-500/45 bg-slate-950/92 p-3 shadow-2xl shadow-black/60 backdrop-blur-md"
+    >
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300">
+            {hexProps.is_top_10 ? `#${hexProps.rank}` : 'H3 Hex'}
+          </span>
+          <h4 className="truncate text-xs font-semibold text-slate-100">
+            {hexProps.locality_label}
+          </h4>
+          <span className="rounded border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
+            LVI {Number(hexProps.viability_score || 0).toFixed(1)} ({hexProps.grade})
+          </span>
+        </div>
+        <p className="mt-1 text-[11px] text-slate-300">
+          Est. ₹{Math.round(Number(hexProps.effective_monthly_rent_inr || 0)).toLocaleString('en-IN')}/mo •{' '}
+          {Number(hexProps.population_density_per_sqkm || 0).toLocaleString('en-IN')}/km² •{' '}
+          <span className="text-slate-400">{fitLabel}</span>
+        </p>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-1.5">
+        <button
+          type="button"
+          disabled={isShortlisting}
+          onClick={onShortlist}
+          className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+            isShortlisted
+              ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-200'
+              : 'border-emerald-500/50 bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+          }`}
+        >
+          {isShortlisting ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          ) : isShortlisted ? (
+            <BookmarkCheck className="h-3.5 w-3.5" aria-hidden="true" />
+          ) : (
+            <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
+          )}
+          <span>{isShortlisted ? 'Shortlisted ✓' : 'Shortlist'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onInspect}
+          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-500/40 hover:text-cyan-200"
+        >
+          <Crosshair className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
+          <span>Inspect Pin</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onClear}
+          aria-label="Clear selected hex"
+          className="cursor-pointer rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:text-slate-200"
+        >
+          <X className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function H3ScoreLegend({ hexGridData }) {
+  return (
+    <div className="pointer-events-auto inline-flex max-w-full flex-wrap items-center gap-2.5 rounded-xl border border-slate-800/90 bg-slate-950/90 px-3 py-2 text-[11px] text-slate-300 shadow-2xl backdrop-blur-md">
+      <span className="font-semibold uppercase tracking-wider text-slate-400">
+        H3 Viability Legend
+      </span>
+      <span className="inline-flex items-center gap-1">
+        <span className="h-2.5 w-2.5 rounded-sm bg-[#1e293b] ring-1 ring-slate-600" />
+        <span>Low (&lt;45)</span>
+      </span>
+      <span className="inline-flex items-center gap-1">
+        <span className="h-2.5 w-2.5 rounded-sm bg-[#0e7490]" />
+        <span>Moderate (45–59)</span>
+      </span>
+      <span className="inline-flex items-center gap-1">
+        <span className="h-2.5 w-2.5 rounded-sm bg-[#10b981]" />
+        <span>Strong (60–74)</span>
+      </span>
+      <span className="inline-flex items-center gap-1">
+        <span className="h-2.5 w-2.5 rounded-sm bg-[#f59e0b]" />
+        <span>Prime (75+)</span>
+      </span>
+      <span className="inline-flex items-center gap-1 border-l border-slate-800 pl-2">
+        <span className="h-2.5 w-2.5 rounded-sm border-2 border-[#34d399]" />
+        <span>Top-10 Highlight</span>
+      </span>
+      {hexGridData && (
+        <span className="font-mono text-[10px] text-slate-400">
+          Range: {Number(hexGridData.score_min || 0).toFixed(1)}–
+          {Number(hexGridData.score_max || 0).toFixed(1)}
+        </span>
+      )}
     </div>
   )
 }

@@ -16,6 +16,7 @@ import {
 import { exportCityReport } from '../utils/exportReport.js'
 import AiInsights from './AiInsights.jsx'
 import MarketCharts from './MarketCharts.jsx'
+import SiteDiscoveryPanel from './SiteDiscoveryPanel.jsx'
 import SiteScorePanel from './SiteScorePanel.jsx'
 import UnitEconomicsPanel from './UnitEconomicsPanel.jsx'
 
@@ -73,6 +74,8 @@ export default function InsightsPanel({
   userRentInrSqft = null,
   onApplyUserRent,
   onResetUserRent,
+  workspaceMode = 'pin',
+  discoveryProps = null,
 }) {
   const [latestBriefState, setLatestBriefState] = useState(null)
   const [downloadedCityId, setDownloadedCityId] = useState(null)
@@ -138,6 +141,17 @@ export default function InsightsPanel({
         },
       ]
     : []
+
+  if (workspaceMode === 'discover' && discoveryProps) {
+    return (
+      <aside
+        aria-label="Zero-pin area discovery"
+        className="flex min-h-[420px] flex-col rounded-2xl border border-slate-800/90 bg-slate-900/60 p-4 shadow-xl shadow-black/30 sm:p-5 lg:min-h-[calc(100vh-9.75rem)]"
+      >
+        <SiteDiscoveryPanel {...discoveryProps} />
+      </aside>
+    )
+  }
 
   return (
     <aside
