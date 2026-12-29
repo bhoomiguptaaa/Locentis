@@ -521,10 +521,11 @@ class UnitEconomicsResponse(BaseModel):
 
 
 class SaveSiteRequest(BaseModel):
-    """Request payload to persist a scanned Indian site into the SQLite shortlist."""
+    """Request payload to persist a scanned Indian site into the shortlist."""
 
     label: str = Field(..., min_length=1, max_length=120)
     notes: str = Field(default="", max_length=500)
+    project_id: Optional[str] = Field(default=None, max_length=64)
     site_analysis: SiteAnalyzeResponse
     unit_economics: Optional[UnitEconomicsResponse] = None
 
@@ -533,6 +534,8 @@ class SavedSiteSummary(BaseModel):
     """Lightweight summary row for saved shortlisted sites."""
 
     id: str
+    user_id: Optional[str] = None
+    project_id: Optional[str] = None
     label: str
     city_name: str
     lat: float

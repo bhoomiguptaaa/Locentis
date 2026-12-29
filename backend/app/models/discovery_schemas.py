@@ -123,6 +123,7 @@ class ShortlistHexRequest(BaseModel):
     service_mode: Optional[ServiceMode] = None
     label: Optional[str] = None
     notes: str = ""
+    project_id: Optional[str] = Field(default=None, max_length=64)
     area_sqft: Optional[int] = Field(default=None, ge=100, le=20_000)
     user_rent_inr_sqft: Optional[float] = Field(default=None, gt=0, le=5000)
 

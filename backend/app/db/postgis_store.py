@@ -6,10 +6,17 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
+from app.models.auth_schemas import (
+    ProjectCreateRequest,
+    ProjectSummary,
+    ProjectUpdateRequest,
+    UserPublic,
+)
 from app.models.discovery_schemas import HexScoreRecord
 from app.models.schemas import (
     SavedSiteDetail,
@@ -153,8 +160,34 @@ def init_postgis_schema(pool: Optional[ConnectionPool] = None) -> None:
         """,
         "CREATE INDEX IF NOT EXISTS idx_spatial_cache_expires ON spatial_cache (expires_at);",
         """
+        CREATE TABLE IF NOT EXISTS users (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            email TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);",
+        """
+        CREATE TABLE IF NOT EXISTS projects (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            city_slug TEXT,
+            default_category TEXT,
+            target_monthly_rent_inr DOUBLE PRECISION,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_projects_user ON projects (user_id, updated_at DESC);",
+        """
         CREATE TABLE IF NOT EXISTS saved_sites (
             id TEXT PRIMARY KEY,
+            user_id TEXT,
+            project_id TEXT,
             label TEXT NOT NULL,
             city_name TEXT NOT NULL,
             lat DOUBLE PRECISION NOT NULL,
@@ -172,7 +205,10 @@ def init_postgis_schema(pool: Optional[ConnectionPool] = None) -> None:
             created_at TIMESTAMPTZ NOT NULL
         );
         """,
+        "ALTER TABLE saved_sites ADD COLUMN IF NOT EXISTS user_id TEXT;",
+        "ALTER TABLE saved_sites ADD COLUMN IF NOT EXISTS project_id TEXT;",
         "CREATE INDEX IF NOT EXISTS idx_saved_sites_created ON saved_sites (created_at DESC);",
+        "CREATE INDEX IF NOT EXISTS idx_saved_sites_user_project ON saved_sites (user_id, project_id, created_at DESC);",
         """
         CREATE TABLE IF NOT EXISTS worldpop_cells (
             cell_id TEXT PRIMARY KEY,
@@ -786,6 +822,8 @@ def pg_save_site(
     site_analysis: SiteAnalyzeResponse,
     unit_economics: UnitEconomicsResponse,
     notes: str = "",
+    user_id: Optional[str] = None,
+    project_id: Optional[str] = None,
 ) -> SavedSiteDetail:
     """Persist a scanned site and its unit economics in PostgreSQL saved_sites."""
     site_id = str(uuid.uuid4())
@@ -810,17 +848,19 @@ def pg_save_site(
             cur.execute(
                 """
                 INSERT INTO saved_sites (
-                    id, label, city_name, lat, lng, radius_m, business_category,
+                    id, user_id, project_id, label, city_name, lat, lng, radius_m, business_category,
                     viability_score, grade, estimated_rent_mid, break_even_orders_day,
                     payback_months, analysis_json, economics_json, notes, created_at
                 )
                 VALUES (
-                    %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s, %s, %s, %s, %s
                 );
                 """,
                 (
                     site_id,
+                    user_id,
+                    project_id,
                     label.strip(),
                     city_name,
                     float(site_analysis.location.lat),
@@ -842,6 +882,8 @@ def pg_save_site(
 
     return SavedSiteDetail(
         id=site_id,
+        user_id=user_id,
+        project_id=project_id,
         label=label.strip(),
         city_name=city_name,
         lat=float(site_analysis.location.lat),
@@ -860,26 +902,59 @@ def pg_save_site(
     )
 
 
-def pg_list_saved_sites() -> List[SavedSiteSummary]:
-    """Return all saved candidate sites from PostgreSQL ordered newest-first."""
+def pg_list_saved_sites(
+    user_id: Optional[str] = None,
+    project_id: Optional[str] = None,
+) -> List[SavedSiteSummary]:
+    """Return tenant-isolated candidate sites from PostgreSQL ordered newest-first."""
     pool = get_postgis_pool()
     with pool.connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT
-                    id, label, city_name, lat, lng, radius_m, business_category,
-                    viability_score, grade, estimated_rent_mid, break_even_orders_day,
-                    payback_months, notes, created_at
-                FROM saved_sites
-                ORDER BY created_at DESC;
-                """
-            )
+            if user_id is None:
+                cur.execute(
+                    """
+                    SELECT
+                        id, user_id, project_id, label, city_name, lat, lng, radius_m, business_category,
+                        viability_score, grade, estimated_rent_mid, break_even_orders_day,
+                        payback_months, notes, created_at
+                    FROM saved_sites
+                    WHERE user_id IS NULL
+                    ORDER BY created_at DESC;
+                    """
+                )
+            elif project_id is not None:
+                cur.execute(
+                    """
+                    SELECT
+                        id, user_id, project_id, label, city_name, lat, lng, radius_m, business_category,
+                        viability_score, grade, estimated_rent_mid, break_even_orders_day,
+                        payback_months, notes, created_at
+                    FROM saved_sites
+                    WHERE user_id = %s AND project_id = %s
+                    ORDER BY created_at DESC;
+                    """,
+                    (user_id, project_id),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT
+                        id, user_id, project_id, label, city_name, lat, lng, radius_m, business_category,
+                        viability_score, grade, estimated_rent_mid, break_even_orders_day,
+                        payback_months, notes, created_at
+                    FROM saved_sites
+                    WHERE user_id = %s
+                    ORDER BY created_at DESC;
+                    """,
+                    (user_id,),
+                )
             rows = cur.fetchall()
 
     return [
         SavedSiteSummary(
             id=row["id"],
+            user_id=row.get("user_id"),
+            project_id=row.get("project_id"),
             label=row["label"],
             city_name=row["city_name"],
             lat=float(row["lat"]),
@@ -898,25 +973,41 @@ def pg_list_saved_sites() -> List[SavedSiteSummary]:
     ]
 
 
-def pg_get_saved_sites_by_ids(site_ids: List[str]) -> List[SavedSiteDetail]:
-    """Fetch full saved site details from PostgreSQL matching site_ids in requested order."""
+def pg_get_saved_sites_by_ids(
+    site_ids: List[str],
+    user_id: Optional[str] = None,
+) -> List[SavedSiteDetail]:
+    """Fetch full tenant-scoped saved site details from PostgreSQL in requested order."""
     if not site_ids:
         return []
 
     pool = get_postgis_pool()
     with pool.connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT
-                    id, label, city_name, lat, lng, radius_m, business_category,
-                    viability_score, grade, estimated_rent_mid, break_even_orders_day,
-                    payback_months, analysis_json, economics_json, notes, created_at
-                FROM saved_sites
-                WHERE id = ANY(%s);
-                """,
-                (site_ids,),
-            )
+            if user_id is None:
+                cur.execute(
+                    """
+                    SELECT
+                        id, user_id, project_id, label, city_name, lat, lng, radius_m, business_category,
+                        viability_score, grade, estimated_rent_mid, break_even_orders_day,
+                        payback_months, analysis_json, economics_json, notes, created_at
+                    FROM saved_sites
+                    WHERE id = ANY(%s) AND user_id IS NULL;
+                    """,
+                    (site_ids,),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT
+                        id, user_id, project_id, label, city_name, lat, lng, radius_m, business_category,
+                        viability_score, grade, estimated_rent_mid, break_even_orders_day,
+                        payback_months, analysis_json, economics_json, notes, created_at
+                    FROM saved_sites
+                    WHERE id = ANY(%s) AND user_id = %s;
+                    """,
+                    (site_ids, user_id),
+                )
             rows = cur.fetchall()
 
     by_id: Dict[str, SavedSiteDetail] = {}
@@ -925,6 +1016,8 @@ def pg_get_saved_sites_by_ids(site_ids: List[str]) -> List[SavedSiteDetail]:
         raw_economics = _parse_json_field(row["economics_json"])
         by_id[row["id"]] = SavedSiteDetail(
             id=row["id"],
+            user_id=row.get("user_id"),
+            project_id=row.get("project_id"),
             label=row["label"],
             city_name=row["city_name"],
             lat=float(row["lat"]),
@@ -945,12 +1038,281 @@ def pg_get_saved_sites_by_ids(site_ids: List[str]) -> List[SavedSiteDetail]:
     return [by_id[sid] for sid in site_ids if sid in by_id]
 
 
-def pg_delete_saved_site(site_id: str) -> bool:
-    """Delete a shortlisted site from PostgreSQL by ID; return True if deleted."""
+def pg_delete_saved_site(site_id: str, user_id: Optional[str] = None) -> bool:
+    """Delete a tenant-scoped shortlisted site from PostgreSQL by ID."""
     pool = get_postgis_pool()
     with pool.connection() as conn:
         with conn.cursor() as cur:
-            cur.execute("DELETE FROM saved_sites WHERE id = %s;", (site_id,))
+            if user_id is None:
+                cur.execute(
+                    "DELETE FROM saved_sites WHERE id = %s AND user_id IS NULL;",
+                    (site_id,),
+                )
+            else:
+                cur.execute(
+                    "DELETE FROM saved_sites WHERE id = %s AND user_id = %s;",
+                    (site_id, user_id),
+                )
+            deleted = (cur.rowcount or 0) > 0
+        conn.commit()
+    return deleted
+
+
+def pg_create_user(name: str, email: str, password_hash: str) -> UserPublic:
+    """Insert a registered user in PostgreSQL, raising ValueError on duplicate email."""
+    user_id = str(uuid.uuid4())
+    created_dt = datetime.now(timezone.utc)
+    normalized_email = email.strip().lower()
+
+    pool = get_postgis_pool()
+    try:
+        with pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO users (id, name, email, password_hash, created_at)
+                    VALUES (%s, %s, %s, %s, %s);
+                    """,
+                    (user_id, name.strip(), normalized_email, password_hash, created_dt),
+                )
+            conn.commit()
+    except UniqueViolation as exc:
+        raise ValueError("An account with this email already exists.") from exc
+
+    return UserPublic(
+        id=user_id,
+        name=name.strip(),
+        email=normalized_email,
+        created_at=created_dt.isoformat(),
+    )
+
+
+def pg_get_user_by_email(email: str) -> Optional[Dict[str, Any]]:
+    """Fetch user record (including password_hash) by lowercase email from PostgreSQL."""
+    normalized_email = email.strip().lower()
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, name, email, password_hash, created_at
+                FROM users
+                WHERE email = %s
+                LIMIT 1;
+                """,
+                (normalized_email,),
+            )
+            row = cur.fetchone()
+    if row is None:
+        return None
+    return {
+        "id": str(row["id"]),
+        "name": str(row["name"]),
+        "email": str(row["email"]),
+        "password_hash": str(row["password_hash"]),
+        "created_at": _format_iso_timestamp(row["created_at"]),
+    }
+
+
+def pg_get_user_by_id(user_id: str) -> Optional[UserPublic]:
+    """Fetch public user profile by user ID from PostgreSQL."""
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, name, email, created_at
+                FROM users
+                WHERE id = %s
+                LIMIT 1;
+                """,
+                (user_id,),
+            )
+            row = cur.fetchone()
+    if row is None:
+        return None
+    return UserPublic(
+        id=str(row["id"]),
+        name=str(row["name"]),
+        email=str(row["email"]),
+        created_at=_format_iso_timestamp(row["created_at"]),
+    )
+
+
+def _pg_row_to_project(row: Dict[str, Any]) -> ProjectSummary:
+    return ProjectSummary(
+        id=str(row["id"]),
+        user_id=str(row["user_id"]),
+        name=str(row["name"]),
+        description=str(row["description"] or ""),
+        city_slug=row.get("city_slug"),
+        default_category=row.get("default_category"),
+        target_monthly_rent_inr=(
+            float(row["target_monthly_rent_inr"])
+            if row.get("target_monthly_rent_inr") is not None
+            else None
+        ),
+        site_count=int(row.get("site_count") or 0),
+        created_at=_format_iso_timestamp(row["created_at"]),
+        updated_at=_format_iso_timestamp(row["updated_at"]),
+    )
+
+
+def pg_create_project(user_id: str, req: ProjectCreateRequest) -> ProjectSummary:
+    """Create a saved expansion project scoped to user_id in PostgreSQL."""
+    project_id = str(uuid.uuid4())
+    now_dt = datetime.now(timezone.utc)
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO projects (
+                    id, user_id, name, description, city_slug,
+                    default_category, target_monthly_rent_inr,
+                    created_at, updated_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s);
+                """,
+                (
+                    project_id,
+                    user_id,
+                    req.name,
+                    req.description,
+                    req.city_slug,
+                    req.default_category,
+                    req.target_monthly_rent_inr,
+                    now_dt,
+                    now_dt,
+                ),
+            )
+        conn.commit()
+
+    return ProjectSummary(
+        id=project_id,
+        user_id=user_id,
+        name=req.name,
+        description=req.description,
+        city_slug=req.city_slug,
+        default_category=req.default_category,
+        target_monthly_rent_inr=req.target_monthly_rent_inr,
+        site_count=0,
+        created_at=now_dt.isoformat(),
+        updated_at=now_dt.isoformat(),
+    )
+
+
+def pg_list_projects(user_id: str) -> List[ProjectSummary]:
+    """List projects owned by user_id with scoped shortlisted site counts."""
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    p.id, p.user_id, p.name, p.description, p.city_slug,
+                    p.default_category, p.target_monthly_rent_inr,
+                    p.created_at, p.updated_at,
+                    COUNT(s.id) AS site_count
+                FROM projects p
+                LEFT JOIN saved_sites s
+                  ON s.project_id = p.id AND s.user_id = p.user_id
+                WHERE p.user_id = %s
+                GROUP BY p.id
+                ORDER BY p.updated_at DESC, p.created_at DESC;
+                """,
+                (user_id,),
+            )
+            rows = cur.fetchall()
+    return [_pg_row_to_project(row) for row in rows]
+
+
+def pg_get_project(project_id: str, user_id: str) -> Optional[ProjectSummary]:
+    """Fetch one project strictly owned by user_id in PostgreSQL."""
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    p.id, p.user_id, p.name, p.description, p.city_slug,
+                    p.default_category, p.target_monthly_rent_inr,
+                    p.created_at, p.updated_at,
+                    COUNT(s.id) AS site_count
+                FROM projects p
+                LEFT JOIN saved_sites s
+                  ON s.project_id = p.id AND s.user_id = p.user_id
+                WHERE p.id = %s AND p.user_id = %s
+                GROUP BY p.id
+                LIMIT 1;
+                """,
+                (project_id, user_id),
+            )
+            row = cur.fetchone()
+    return _pg_row_to_project(row) if row is not None else None
+
+
+def pg_update_project(
+    project_id: str,
+    user_id: str,
+    req: ProjectUpdateRequest,
+) -> Optional[ProjectSummary]:
+    """Partially update an owned project in PostgreSQL and return updated summary."""
+    updates: Dict[str, Any] = {}
+    for field in (
+        "name",
+        "description",
+        "city_slug",
+        "default_category",
+        "target_monthly_rent_inr",
+    ):
+        if field in req.model_fields_set:
+            updates[field] = getattr(req, field)
+
+    if not updates:
+        return pg_get_project(project_id, user_id)
+
+    now_dt = datetime.now(timezone.utc)
+    set_clauses = [f"{col} = %s" for col in updates.keys()]
+    set_clauses.append("updated_at = %s")
+    params: List[Any] = list(updates.values()) + [now_dt, project_id, user_id]
+
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"""
+                UPDATE projects
+                SET {", ".join(set_clauses)}
+                WHERE id = %s AND user_id = %s;
+                """,
+                tuple(params),
+            )
+            updated = (cur.rowcount or 0) > 0
+        conn.commit()
+
+    if not updated:
+        return None
+    return pg_get_project(project_id, user_id)
+
+
+def pg_delete_project(project_id: str, user_id: str) -> bool:
+    """Unassign scoped saved_sites and delete an owned project in PostgreSQL."""
+    pool = get_postgis_pool()
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE saved_sites
+                SET project_id = NULL
+                WHERE project_id = %s AND user_id = %s;
+                """,
+                (project_id, user_id),
+            )
+            cur.execute(
+                "DELETE FROM projects WHERE id = %s AND user_id = %s;",
+                (project_id, user_id),
+            )
             deleted = (cur.rowcount or 0) > 0
         conn.commit()
     return deleted

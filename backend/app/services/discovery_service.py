@@ -403,6 +403,7 @@ def build_hex_grid_geojson(
 
 def shortlist_discovered_hex(
     req: ShortlistHexRequest,
+    user_id: Optional[str] = None,
     db_path: Optional[Path] = None,
 ) -> SavedSiteDetail:
     """Reconstruct full spatial + unit-economics telemetry for a hex and save to shortlist."""
@@ -543,6 +544,8 @@ def shortlist_discovered_hex(
         site_analysis=site_analysis,
         unit_economics=unit_economics,
         notes=req.notes,
+        user_id=user_id,
+        project_id=req.project_id,
         db_path=db_path,
     )
 

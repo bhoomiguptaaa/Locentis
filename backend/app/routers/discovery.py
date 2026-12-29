@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from app.db.auth_project_store import get_project
+from app.models.auth_schemas import UserPublic
 from app.models.discovery_schemas import (
     DiscoveryCoverageResponse,
     DiscoverySearchRequest,
@@ -13,6 +15,7 @@ from app.models.discovery_schemas import (
     ShortlistHexRequest,
 )
 from app.models.schemas import BusinessCategory, SavedSiteDetail, ServiceMode
+from app.services.auth_service import get_optional_current_user
 from app.services.discovery_service import (
     build_hex_grid_geojson,
     get_discovery_coverage,
@@ -60,10 +63,28 @@ def get_discovery_hex_grid(
     response_model=SavedSiteDetail,
     status_code=status.HTTP_201_CREATED,
 )
-def post_shortlist_hex(payload: ShortlistHexRequest) -> SavedSiteDetail:
+def post_shortlist_hex(
+    payload: ShortlistHexRequest,
+    current_user: Optional[UserPublic] = Depends(get_optional_current_user),
+) -> SavedSiteDetail:
     """Directly shortlist a discovered H3 hex with zero map clicks or Overpass calls."""
+    if payload.project_id is not None:
+        if (
+            current_user is None
+            or get_project(payload.project_id, current_user.id) is None
+        ):
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "error": "project_not_found",
+                    "message": f"Project '{payload.project_id}' was not found.",
+                },
+            )
     try:
-        return shortlist_discovered_hex(payload)
+        return shortlist_discovered_hex(
+            payload,
+            user_id=current_user.id if current_user else None,
+        )
     except KeyError as exc:
         raise HTTPException(
             status_code=404,

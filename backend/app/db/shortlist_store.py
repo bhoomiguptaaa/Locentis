@@ -24,7 +24,7 @@ from app.models.schemas import (
 
 
 def init_shortlist_table(db_path: Optional[Path] = None) -> None:
-    """Create the saved_sites shortlist table in PostGIS (when enabled) or SQLite."""
+    """Create or migrate the saved_sites shortlist table in PostGIS or SQLite."""
     if db_path is None and is_postgis_enabled():
         init_postgis_pool()
         return
@@ -37,6 +37,8 @@ def init_shortlist_table(db_path: Optional[Path] = None) -> None:
             """
             CREATE TABLE IF NOT EXISTS saved_sites (
                 id TEXT PRIMARY KEY,
+                user_id TEXT,
+                project_id TEXT,
                 label TEXT NOT NULL,
                 city_name TEXT NOT NULL,
                 lat REAL NOT NULL,
@@ -55,10 +57,27 @@ def init_shortlist_table(db_path: Optional[Path] = None) -> None:
             )
             """
         )
+
+        # Safe additive schema migration for pre-Phase 6 local SQLite databases
+        cols = {
+            str(row[1])
+            for row in conn.execute("PRAGMA table_info(saved_sites)").fetchall()
+        }
+        if "user_id" not in cols:
+            conn.execute("ALTER TABLE saved_sites ADD COLUMN user_id TEXT")
+        if "project_id" not in cols:
+            conn.execute("ALTER TABLE saved_sites ADD COLUMN project_id TEXT")
+
         conn.execute(
             """
             CREATE INDEX IF NOT EXISTS idx_saved_sites_created
             ON saved_sites (created_at DESC)
+            """
+        )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_saved_sites_user_project
+            ON saved_sites (user_id, project_id, created_at DESC)
             """
         )
         conn.commit()
@@ -69,15 +88,19 @@ def save_site(
     site_analysis: SiteAnalyzeResponse,
     unit_economics: UnitEconomicsResponse,
     notes: str = "",
+    user_id: Optional[str] = None,
+    project_id: Optional[str] = None,
     db_path: Optional[Path] = None,
 ) -> SavedSiteDetail:
-    """Persist a scanned site and its unit economics to PostGIS or SQLite."""
+    """Persist a scanned site and its unit economics scoped cleanly by user_id/project_id."""
     if db_path is None and is_postgis_enabled():
         return pg_save_site(
             label=label,
             site_analysis=site_analysis,
             unit_economics=unit_economics,
             notes=notes,
+            user_id=user_id,
+            project_id=project_id,
         )
 
     target_path = db_path or get_db_path()
@@ -102,14 +125,16 @@ def save_site(
         conn.execute(
             """
             INSERT INTO saved_sites (
-                id, label, city_name, lat, lng, radius_m, business_category,
+                id, user_id, project_id, label, city_name, lat, lng, radius_m, business_category,
                 viability_score, grade, estimated_rent_mid, break_even_orders_day,
                 payback_months, analysis_json, economics_json, notes, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 site_id,
+                user_id,
+                project_id,
                 label.strip(),
                 city_name,
                 float(site_analysis.location.lat),
@@ -131,6 +156,8 @@ def save_site(
 
     return SavedSiteDetail(
         id=site_id,
+        user_id=user_id,
+        project_id=project_id,
         label=label.strip(),
         city_name=city_name,
         lat=float(site_analysis.location.lat),
@@ -149,30 +176,64 @@ def save_site(
     )
 
 
-def list_saved_sites(db_path: Optional[Path] = None) -> List[SavedSiteSummary]:
-    """Return all saved candidate sites ordered newest-first."""
+def list_saved_sites(
+    user_id: Optional[str] = None,
+    project_id: Optional[str] = None,
+    db_path: Optional[Path] = None,
+) -> List[SavedSiteSummary]:
+    """Return tenant-isolated candidate sites ordered newest-first."""
     if db_path is None and is_postgis_enabled():
-        return pg_list_saved_sites()
+        return pg_list_saved_sites(user_id=user_id, project_id=project_id)
 
     target_path = db_path or get_db_path()
     init_shortlist_table(target_path)
 
     with sqlite3.connect(str(target_path)) as conn:
         conn.row_factory = sqlite3.Row
-        rows = conn.execute(
-            """
-            SELECT
-                id, label, city_name, lat, lng, radius_m, business_category,
-                viability_score, grade, estimated_rent_mid, break_even_orders_day,
-                payback_months, notes, created_at
-            FROM saved_sites
-            ORDER BY created_at DESC
-            """
-        ).fetchall()
+        if user_id is None:
+            rows = conn.execute(
+                """
+                SELECT
+                    id, user_id, project_id, label, city_name, lat, lng, radius_m, business_category,
+                    viability_score, grade, estimated_rent_mid, break_even_orders_day,
+                    payback_months, notes, created_at
+                FROM saved_sites
+                WHERE user_id IS NULL
+                ORDER BY created_at DESC
+                """
+            ).fetchall()
+        elif project_id is not None:
+            rows = conn.execute(
+                """
+                SELECT
+                    id, user_id, project_id, label, city_name, lat, lng, radius_m, business_category,
+                    viability_score, grade, estimated_rent_mid, break_even_orders_day,
+                    payback_months, notes, created_at
+                FROM saved_sites
+                WHERE user_id = ? AND project_id = ?
+                ORDER BY created_at DESC
+                """,
+                (user_id, project_id),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT
+                    id, user_id, project_id, label, city_name, lat, lng, radius_m, business_category,
+                    viability_score, grade, estimated_rent_mid, break_even_orders_day,
+                    payback_months, notes, created_at
+                FROM saved_sites
+                WHERE user_id = ?
+                ORDER BY created_at DESC
+                """,
+                (user_id,),
+            ).fetchall()
 
     return [
         SavedSiteSummary(
             id=row["id"],
+            user_id=row["user_id"],
+            project_id=row["project_id"],
             label=row["label"],
             city_name=row["city_name"],
             lat=row["lat"],
@@ -193,14 +254,15 @@ def list_saved_sites(db_path: Optional[Path] = None) -> List[SavedSiteSummary]:
 
 def get_saved_sites_by_ids(
     site_ids: List[str],
+    user_id: Optional[str] = None,
     db_path: Optional[Path] = None,
 ) -> List[SavedSiteDetail]:
-    """Fetch full saved site details matching site_ids, preserving requested order."""
+    """Fetch full tenant-scoped saved site details matching site_ids in requested order."""
     if not site_ids:
         return []
 
     if db_path is None and is_postgis_enabled():
-        return pg_get_saved_sites_by_ids(site_ids)
+        return pg_get_saved_sites_by_ids(site_ids, user_id=user_id)
 
     target_path = db_path or get_db_path()
     init_shortlist_table(target_path)
@@ -208,17 +270,30 @@ def get_saved_sites_by_ids(
     placeholders = ",".join("?" for _ in site_ids)
     with sqlite3.connect(str(target_path)) as conn:
         conn.row_factory = sqlite3.Row
-        rows = conn.execute(
-            f"""
-            SELECT
-                id, label, city_name, lat, lng, radius_m, business_category,
-                viability_score, grade, estimated_rent_mid, break_even_orders_day,
-                payback_months, analysis_json, economics_json, notes, created_at
-            FROM saved_sites
-            WHERE id IN ({placeholders})
-            """,
-            tuple(site_ids),
-        ).fetchall()
+        if user_id is None:
+            rows = conn.execute(
+                f"""
+                SELECT
+                    id, user_id, project_id, label, city_name, lat, lng, radius_m, business_category,
+                    viability_score, grade, estimated_rent_mid, break_even_orders_day,
+                    payback_months, analysis_json, economics_json, notes, created_at
+                FROM saved_sites
+                WHERE id IN ({placeholders}) AND user_id IS NULL
+                """,
+                tuple(site_ids),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                f"""
+                SELECT
+                    id, user_id, project_id, label, city_name, lat, lng, radius_m, business_category,
+                    viability_score, grade, estimated_rent_mid, break_even_orders_day,
+                    payback_months, analysis_json, economics_json, notes, created_at
+                FROM saved_sites
+                WHERE id IN ({placeholders}) AND user_id = ?
+                """,
+                tuple(site_ids) + (user_id,),
+            ).fetchall()
 
     by_id = {}
     for row in rows:
@@ -226,6 +301,8 @@ def get_saved_sites_by_ids(
         unit_economics = UnitEconomicsResponse.model_validate_json(row["economics_json"])
         by_id[row["id"]] = SavedSiteDetail(
             id=row["id"],
+            user_id=row["user_id"],
+            project_id=row["project_id"],
             label=row["label"],
             city_name=row["city_name"],
             lat=row["lat"],
@@ -246,18 +323,28 @@ def get_saved_sites_by_ids(
     return [by_id[sid] for sid in site_ids if sid in by_id]
 
 
-def delete_saved_site(site_id: str, db_path: Optional[Path] = None) -> bool:
-    """Delete a shortlisted site by UUID; return True if a row was deleted."""
+def delete_saved_site(
+    site_id: str,
+    user_id: Optional[str] = None,
+    db_path: Optional[Path] = None,
+) -> bool:
+    """Delete a tenant-scoped shortlisted site by UUID; return True if deleted."""
     if db_path is None and is_postgis_enabled():
-        return pg_delete_saved_site(site_id)
+        return pg_delete_saved_site(site_id, user_id=user_id)
 
     target_path = db_path or get_db_path()
     init_shortlist_table(target_path)
 
     with sqlite3.connect(str(target_path)) as conn:
-        cursor = conn.execute(
-            "DELETE FROM saved_sites WHERE id = ?",
-            (site_id,),
-        )
+        if user_id is None:
+            cursor = conn.execute(
+                "DELETE FROM saved_sites WHERE id = ? AND user_id IS NULL",
+                (site_id,),
+            )
+        else:
+            cursor = conn.execute(
+                "DELETE FROM saved_sites WHERE id = ? AND user_id = ?",
+                (site_id, user_id),
+            )
         conn.commit()
         return cursor.rowcount > 0
